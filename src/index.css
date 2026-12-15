@@ -1,0 +1,160 @@
+@import "tailwindcss";
+@import "@fontsource/inter/400.css";
+@import "@fontsource/inter/500.css";
+@import "@fontsource/inter/600.css";
+@import "@fontsource/inter/700.css";
+@import "@fontsource/jetbrains-mono/400.css";
+@import "@fontsource/jetbrains-mono/500.css";
+@import "@fontsource/jetbrains-mono/600.css";
+@import "@fontsource/jetbrains-mono/700.css";
+
+:root,
+[data-theme="dark"] {
+  --te-bg-canvas: #0E0E0E;
+  --te-bg-panel: #141414;
+  --te-bg-elevated: #1B1B1B;
+  --te-bg-inset: #0B0B0B;
+  --te-bg-pill: #181818;
+  --te-bg-hover: #242424;
+  --te-bg-active: #2C2C2C;
+  --te-border: #282828;
+  --te-border-strong: #3A3A3A;
+  --te-text-primary: #EAEAE6;
+  --te-text-secondary: #A6A6A0;
+  --te-text-muted: #72726D;
+  --te-accent-orange: #FF5500;
+  --te-accent-orange-hover: #FF6B22;
+  --te-accent-orange-tint: rgba(255, 85, 0, 0.22);
+  --te-accent-teal: #00B884;
+  --te-accent-teal-dim: rgba(0, 184, 132, 0.22);
+  --te-c4-low: #8A7AC8;
+  --te-c4-lmid: #6E82D6;
+  --te-c4-hmid: #4EA1B8;
+  --te-c4-high: #00B884;
+  --te-wave-fill: #E3E3DE;
+  --te-wave-center: #242424;
+  --te-ruler-bg: #111111;
+  --te-grid-line: #1E1E1E;
+  --te-thumb-neutral: #EAEAE6;
+  --te-track-well: #252525;
+  --te-shadow-floating: 0 6px 20px rgba(0, 0, 0, 0.65);
+}
+
+[data-theme="light"] {
+  --te-bg-canvas: #DFDFDA;
+  --te-bg-panel: #F4F4F2;
+  --te-bg-elevated: #FFFFFF;
+  --te-bg-inset: #E8E8E4;
+  --te-bg-pill: #ECECE8;
+  --te-bg-hover: #E2E2DC;
+  --te-bg-active: #D7D7D0;
+  --te-border: #CCCCC6;
+  --te-border-strong: #B0B0A8;
+  --te-text-primary: #161615;
+  --te-text-secondary: #484843;
+  --te-text-muted: #707069;
+  --te-accent-orange: #FF5500;
+  --te-accent-orange-hover: #E84D00;
+  --te-accent-orange-tint: rgba(255, 85, 0, 0.16);
+  --te-accent-teal: #00A676;
+  --te-accent-teal-dim: rgba(0, 166, 118, 0.20);
+  --te-c4-low: #6E5CB5;
+  --te-c4-lmid: #4B66CC;
+  --te-c4-hmid: #1F89A3;
+  --te-c4-high: #00A676;
+  --te-wave-fill: #1D1D1B;
+  --te-wave-center: #D0D0C9;
+  --te-ruler-bg: #EBEBE7;
+  --te-grid-line: #D7D7D0;
+  --te-thumb-neutral: #1D1D1B;
+  --te-track-well: #D2D2CC;
+  --te-shadow-floating: 0 6px 18px rgba(0, 0, 0, 0.14);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  min-height: 100%;
+  background-color: var(--te-bg-canvas);
+  color: var(--te-text-primary);
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+.font-mono-te {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.te-panel {
+  background-color: var(--te-bg-panel);
+  border: 1px solid var(--te-border);
+  border-radius: 6px;
+}
+
+.te-btn {
+  background-color: var(--te-bg-elevated);
+  border: 1px solid var(--te-border);
+  color: var(--te-text-primary);
+  border-radius: 4px;
+  font-family: "JetBrains Mono", monospace;
+  font-variant-numeric: tabular-nums;
+  transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+  cursor: pointer;
+}
+
+.te-btn:hover:not(:disabled) {
+  background-color: var(--te-bg-hover);
+  border-color: var(--te-border-strong);
+}
+
+.te-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.te-btn-orange {
+  background-color: var(--te-accent-orange);
+  border: 1px solid var(--te-accent-orange);
+  color: #FFFFFF;
+  border-radius: 4px;
+  font-family: "JetBrains Mono", monospace;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 110ms ease;
+}
+
+.te-btn-orange:hover:not(:disabled) {
+  background-color: var(--te-accent-orange-hover);
+}
+
+.te-btn-orange:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.te-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.te-scrollbar::-webkit-scrollbar-track {
+  background: var(--te-bg-inset);
+}
+
+.te-scrollbar::-webkit-scrollbar-thumb {
+  background: var(--te-border-strong);
+  border-radius: 3px;
+}
