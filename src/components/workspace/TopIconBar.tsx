@@ -1,5 +1,5 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react';
-import type { ActiveModal, ActiveTool, AudioState, ThemeMode } from '../../types/audio';
+import type { ActiveModal, ActiveTool, ThemeMode } from '../../types/audio';
 import { useEditorStore } from '../../store/useEditorStore';
 import {
   IconAutoBeat,
@@ -20,7 +20,6 @@ import {
   IconSelect,
   IconSilence,
   IconSlice,
-  IconStems,
   IconSun,
   IconUndo,
   IconZoomIn,
@@ -46,7 +45,6 @@ export interface TopIconBarProps {
   canUndo?: boolean;
   canRedo?: boolean;
   zoom?: number;
-  stemsStatus?: AudioState['stemsStatus'];
   onImportFile?: () => void;
   onExport?: () => void;
   onSelectTool?: (tool: ActiveTool) => void;
@@ -62,7 +60,6 @@ export interface TopIconBarProps {
   onOpenPitchShift?: () => void;
   onOpenSaturator?: () => void;
   onOpenMultiband?: () => void;
-  onSeparateStems?: () => void;
   onUndo?: () => void;
   onRedo?: () => void;
   onZoomIn?: () => void;
@@ -167,7 +164,6 @@ export function TopIconBar(props: TopIconBarProps) {
   const canUndo = props.canUndo ?? store.undoStack.length > 0;
   const canRedo = props.canRedo ?? store.redoStack.length > 0;
   const zoom = props.zoom ?? store.zoom;
-  const stemsStatus = props.stemsStatus ?? store.stemsStatus;
 
   const [bpmDraft, setBpmDraft] = useState(bpm.toFixed(2));
   const [tapFlash, setTapFlash] = useState(false);
@@ -392,17 +388,6 @@ export function TopIconBar(props: TopIconBarProps) {
           onClick={props.onOpenMultiband ?? (() => store.setActiveModal('multibandC4'))}
         >
           <IconMultiband size={16} />
-        </ToolbarBtn>
-        <ToolbarBtn
-          testId="btn-stems"
-          title="4-Stem AI Separation (HTDemucs)"
-          ariaLabel="Separate Stems"
-          active={stemsStatus === 'separating' || stemsStatus === 'ready'}
-          accent={stemsStatus === 'separating' ? 'orange' : 'teal'}
-          disabled={!hasBuffer}
-          onClick={props.onSeparateStems}
-        >
-          <IconStems size={16} />
         </ToolbarBtn>
 
         <Divider />

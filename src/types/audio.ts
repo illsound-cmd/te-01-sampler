@@ -139,22 +139,6 @@ export interface C4MeterTelemetry {
   fftBins: Float32Array | null;
 }
 
-export type StemType = 'drums' | 'bass' | 'vocals' | 'other';
-
-export interface StemTrack {
-  id: StemType;
-  label: string; // DRUMS | BASS | VOCALS | SAMPLES
-  buffer: AudioBufferSnapshot | null;
-  volume: number; // 0 .. 1.5
-  solo: boolean;
-  mute: boolean;
-  levelL: number; // 0 .. 1
-  levelR: number; // 0 .. 1
-  peaks: number[]; // downsampled waveform preview peaks (-1..1 or 0..1)
-}
-
-export type StemEngineMode = 'htdemucs' | 'spectral-server' | 'browser-dsp';
-
 export interface AudioState {
   theme: ThemeMode;
   fileName: string;
@@ -181,11 +165,5 @@ export interface AudioState {
   saturator: SaturatorParams;
   multibandC4: MultibandC4Params;
   c4Telemetry: C4MeterTelemetry;
-  stems: Record<StemType, StemTrack>;
-  stemsStatus: 'idle' | 'separating' | 'ready' | 'error';
-  stemsProgress: number; // 0 .. 100
-  stemsEngine: StemEngineMode;
-  stemsPlaying: boolean;
-  stemsError: string | null;
   statusMessage: string;
 }

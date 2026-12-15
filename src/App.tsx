@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
-import JSZip from 'jszip';
 import {
   TapTempoTracker,
   audioEngine,
@@ -19,7 +18,6 @@ import {
 } from './audio/core';
 import { DEMO_SAMPLES, generateDemoSample } from './audio/demoSamples';
 import { processMultibandC4Offline } from './audio/dsp/multiband/MultibandC4DSP';
-import { checkStemServerHealth, separateStems } from './services/stemClient';
 import { useEditorStore } from './store/useEditorStore';
 import type {
   AudioBufferSnapshot,
@@ -27,15 +25,12 @@ import type {
   FadeCurve,
   Marker,
   SelectionRegion,
-  StemTrack,
-  StemType,
 } from './types/audio';
 import { TopIconBar } from './components/workspace/TopIconBar';
 import { WaveformCanvas } from './components/workspace/WaveformCanvas';
 import { MultibandC4Modal, MultibandC4Rack } from './components/plugins/MultibandC4Modal';
-import { PitchShiftModal } from './components/plugins/PitchShiftModal';
+import { PitchShiftModal, PitchShiftRack } from './components/plugins/PitchShiftModal';
 import { SaturatorModal } from './components/plugins/SaturatorModal';
-import { StemSeparatorPanel } from './components/stems/StemSeparatorPanel';
 import { IconClose, IconExport } from './components/ui/TEIcons';
 
 function concatBuffers(parts: AudioBufferSnapshot[]): AudioBufferSnapshot {
@@ -117,7 +112,7 @@ function scaleMarkers(markers: Marker[], oldDur: number, newDur: number): Marker
 }
 
 function stripFileExtension(name: string): string {
-  return name.replace(/\.(wav|mp3|flac|ogg|aac|m4a)$/i, '');
+  return name.replace(/\.(wav|mp3|flac|ogg|aac|m4a|aif|aiff)$/i, '');
 }
 
 export default function App() {
@@ -145,12 +140,6 @@ export default function App() {
   const saturator = useEditorStore((s) => s.saturator);
   const multibandC4 = useEditorStore((s) => s.multibandC4);
   const c4Telemetry = useEditorStore((s) => s.c4Telemetry);
-  const stems = useEditorStore((s) => s.stems);
-  const stemsStatus = useEditorStore((s) => s.stemsStatus);
-  const stemsProgress = useEditorStore((s) => s.stemsProgress);
-  const stemsEngine = useEditorStore((s) => s.stemsEngine);
-  const stemsPlaying = useEditorStore((s) => s.stemsPlaying);
-  const stemsError = useEditorStore((s) => s.stemsError);
 
   const toggleTheme = useEditorStore((s) => s.toggleTheme);
   const loadSampleBuffer = useEditorStore((s) => s.loadSampleBuffer);
@@ -178,11 +167,6 @@ export default function App() {
   const updateMultibandC4 = useEditorStore((s) => s.updateMultibandC4);
   const updateC4Band = useEditorStore((s) => s.updateC4Band);
   const setC4Telemetry = useEditorStore((s) => s.setC4Telemetry);
-  const setStemsStatus = useEditorStore((s) => s.setStemsStatus);
-  const setStemsEngine = useEditorStore((s) => s.setStemsEngine);
-  const setStemsTracks = useEditorStore((s) => s.setStemsTracks);
-  const updateStemTrack = useEditorStore((s) => s.updateStemTrack);
-  const setStemsPlaying = useEditorStore((s) => s.setStemsPlaying);
   const setStatusMessage = useEditorStore((s) => s.setStatusMessage);
 
   const [selectedDemoId, setSelectedDemoId] = useState<string>('lomka-100');
@@ -192,25 +176,11 @@ export default function App() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const tapTrackerRef = useRef<TapTempoTracker>(new TapTempoTracker());
-  const stemSectionRef = useRef<HTMLDivElement>(null);
 
   // Sync theme attribute on root element
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
-
-  // Probe local Python stem worker once at startup
-  useEffect(() => {
-    let cancelled = false;
-    checkStemServerHealth().then((res) => {
-      if (!cancelled) {
-        setStemsEngine(res.engine);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [setStemsEngine]);
 
   // Sync main buffer into AudioEngine whenever buffer changes
   useEffect(() => {
@@ -233,44 +203,26 @@ export default function App() {
     audioEngine.setLoop(isLooping, loopBounds);
   }, [isLooping, selection]);
 
-  // Animation loop for transport playhead, C4 telemetry, and stem meters
+  // Animation loop for transport playhead and C4 telemetry
   useEffect(() => {
-    if (!isPlaying && !stemsPlaying) return;
+    if (!isPlaying) return;
     let rafId = 0;
 
     const tick = () => {
-      if (isPlaying) {
-        const enginePlaying = audioEngine.getIsPlaying();
-        const pos = audioEngine.getPlayheadSec();
-        setPlayheadSec(pos);
-        setC4Telemetry(audioEngine.getTelemetry());
-        if (!enginePlaying) {
-          setPlaying(false);
-        }
-      }
-      if (stemsPlaying) {
-        const levels = audioEngine.getStemLevels();
-        const currentStems = useEditorStore.getState().stems;
-        const patch: Partial<Record<StemType, Partial<StemTrack>>> = {};
-        (['drums', 'bass', 'vocals', 'other'] as StemType[]).forEach((id) => {
-          const lvl = levels[id];
-          if (
-            Math.abs(currentStems[id].levelL - lvl.levelL) > 0.005 ||
-            Math.abs(currentStems[id].levelR - lvl.levelR) > 0.005
-          ) {
-            patch[id] = lvl;
-          }
-        });
-        if (Object.keys(patch).length > 0) {
-          setStemsTracks(patch);
-        }
+      const enginePlaying = audioEngine.getIsPlaying();
+      const pos = audioEngine.getPlayheadSec();
+      setPlayheadSec(pos);
+      setC4Telemetry(audioEngine.getTelemetry());
+      if (!enginePlaying) {
+        setPlaying(false);
+        return;
       }
       rafId = requestAnimationFrame(tick);
     };
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [isPlaying, stemsPlaying, setPlayheadSec, setC4Telemetry, setPlaying, setStemsTracks]);
+  }, [isPlaying, setPlayheadSec, setC4Telemetry, setPlaying]);
 
   const handleTogglePlay = useCallback(() => {
     if (!buffer || buffer.length === 0) return;
@@ -284,10 +236,6 @@ export default function App() {
         outputPeakR: 0,
       });
     } else {
-      if (stemsPlaying) {
-        audioEngine.stopStems();
-        setStemsPlaying(false);
-      }
       const loopBounds =
         selection && selection.endSec - selection.startSec > 0.005
           ? { startSec: selection.startSec, endSec: selection.endSec }
@@ -303,14 +251,12 @@ export default function App() {
   }, [
     buffer,
     isPlaying,
-    stemsPlaying,
     selection,
     isLooping,
     playheadSec,
     setPlaying,
     setPlayheadSec,
     setC4Telemetry,
-    setStemsPlaying,
   ]);
 
   const handleSeek = useCallback(
@@ -329,10 +275,6 @@ export default function App() {
         if (isPlaying) {
           audioEngine.stop();
           setPlaying(false);
-        }
-        if (stemsPlaying) {
-          audioEngine.stopStems();
-          setStemsPlaying(false);
         }
         const decoded = await audioEngine.decodeAudioFile(file);
         const bpmEstimate = detectBpm(decoded.buffer);
@@ -360,15 +302,34 @@ export default function App() {
     },
     [
       isPlaying,
-      stemsPlaying,
       autoSliceSensitivity,
       autoSliceMinMs,
       loadSampleBuffer,
       setPlaying,
-      setStemsPlaying,
       setStatusMessage,
     ]
   );
+
+  // Prevent browser file-open navigation anywhere on the window and accept audio drops outside modal dialogs
+  useEffect(() => {
+    const onWinDragOver = (e: globalThis.DragEvent) => {
+      e.preventDefault();
+    };
+    const onWinDrop = (e: globalThis.DragEvent) => {
+      e.preventDefault();
+      if (activeModal !== 'none') return;
+      const file = e.dataTransfer?.files?.[0];
+      if (file) {
+        void handleLoadAudioFile(file);
+      }
+    };
+    window.addEventListener('dragover', onWinDragOver);
+    window.addEventListener('drop', onWinDrop);
+    return () => {
+      window.removeEventListener('dragover', onWinDragOver);
+      window.removeEventListener('drop', onWinDrop);
+    };
+  }, [activeModal, handleLoadAudioFile]);
 
   const handleFileInputChange = useCallback(
     (e: ChangeEvent<HTMLInputElement>) => {
@@ -389,10 +350,6 @@ export default function App() {
         audioEngine.stop();
         setPlaying(false);
       }
-      if (stemsPlaying) {
-        audioEngine.stopStems();
-        setStemsPlaying(false);
-      }
       const generated = generateDemoSample(sample.id);
       setSelectedDemoId(sample.id);
       loadSampleBuffer(generated.meta.fileName, generated.buffer, {
@@ -404,7 +361,7 @@ export default function App() {
         statusMessage: `LOADED DEMO // ${generated.meta.fileName}`,
       });
     },
-    [isPlaying, stemsPlaying, loadSampleBuffer, setPlaying, setStemsPlaying]
+    [isPlaying, loadSampleBuffer, setPlaying]
   );
 
   const handleSplit = useCallback(() => {
@@ -601,9 +558,11 @@ export default function App() {
           : null;
         commitBufferMutation('Pitch Shift / Time Stretch', result, nextMarkers, nextSel);
       }
-      setActiveModal('none');
+      if (activeModal === 'pitchShift') {
+        setActiveModal('none');
+      }
     },
-    [buffer, selection, markers, commitBufferMutation, setActiveModal]
+    [buffer, selection, markers, activeModal, commitBufferMutation, setActiveModal]
   );
 
   const handleRenderSaturator = useCallback(
@@ -635,155 +594,6 @@ export default function App() {
       }
     },
     [buffer, multibandC4, selection, markers, activeModal, commitBufferMutation, setActiveModal]
-  );
-
-  const handleSeparateStems = useCallback(async () => {
-    if (!buffer || stemsStatus === 'separating') return;
-    if (stemsPlaying) {
-      audioEngine.stopStems();
-      setStemsPlaying(false);
-    }
-    setStemsStatus('separating', 2, null);
-    try {
-      const output = await separateStems(buffer, (pct, engine) => {
-        setStemsStatus('separating', pct, null);
-        setStemsEngine(engine);
-      });
-      setStemsEngine(output.engine);
-      setStemsTracks({
-        drums: { buffer: output.stems.drums.buffer, peaks: output.stems.drums.peaks, levelL: 0, levelR: 0 },
-        bass: { buffer: output.stems.bass.buffer, peaks: output.stems.bass.peaks, levelL: 0, levelR: 0 },
-        vocals: { buffer: output.stems.vocals.buffer, peaks: output.stems.vocals.peaks, levelL: 0, levelR: 0 },
-        other: { buffer: output.stems.other.buffer, peaks: output.stems.other.peaks, levelL: 0, levelR: 0 },
-      });
-      setStemsStatus('ready', 100, null);
-      setStatusMessage(`STEMS READY // ${output.engine.toUpperCase()}`);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Stem separation failed';
-      setStemsStatus('error', 0, msg);
-      setStatusMessage(`STEM ERROR // ${msg}`);
-    }
-  }, [
-    buffer,
-    stemsStatus,
-    stemsPlaying,
-    setStemsPlaying,
-    setStemsStatus,
-    setStemsEngine,
-    setStemsTracks,
-    setStatusMessage,
-  ]);
-
-  const handleUpdateStem = useCallback(
-    (id: StemType, partial: Partial<StemTrack>) => {
-      updateStemTrack(id, partial);
-      const nextStems = useEditorStore.getState().stems;
-      if (stemsPlaying) {
-        audioEngine.updateStemMix(nextStems);
-      }
-    },
-    [updateStemTrack, stemsPlaying]
-  );
-
-  const handleToggleStemsPlay = useCallback(() => {
-    if (stemsPlaying) {
-      audioEngine.stopStems();
-      setStemsPlaying(false);
-      setStemsTracks({
-        drums: { levelL: 0, levelR: 0 },
-        bass: { levelL: 0, levelR: 0 },
-        vocals: { levelL: 0, levelR: 0 },
-        other: { levelL: 0, levelR: 0 },
-      });
-      return;
-    }
-    if (isPlaying) {
-      audioEngine.pause();
-      setPlaying(false);
-    }
-    audioEngine.playStems(stems, 0, true);
-    setStemsPlaying(true);
-  }, [stemsPlaying, isPlaying, stems, setStemsPlaying, setStemsTracks, setPlaying]);
-
-  const handleSendStemToEditor = useCallback(
-    (id: StemType) => {
-      const track = stems[id];
-      if (!track?.buffer) return;
-      if (isPlaying) {
-        audioEngine.stop();
-        setPlaying(false);
-      }
-      if (stemsPlaying) {
-        audioEngine.stopStems();
-        setStemsPlaying(false);
-      }
-      const detected = detectBeats(track.buffer, {
-        sensitivity: autoSliceSensitivity,
-        minSliceMs: autoSliceMinMs,
-      });
-      commitBufferMutation(
-        `Stem -> Editor (${track.label})`,
-        cloneSnapshot(track.buffer),
-        detected,
-        null
-      );
-      setPlayheadSec(0);
-    },
-    [
-      stems,
-      isPlaying,
-      stemsPlaying,
-      autoSliceSensitivity,
-      autoSliceMinMs,
-      setPlaying,
-      setStemsPlaying,
-      commitBufferMutation,
-      setPlayheadSec,
-    ]
-  );
-
-  const handleExportStem = useCallback(
-    (id: StemType, format: ExportFormat) => {
-      const track = stems[id];
-      if (!track?.buffer) return;
-      const base = stripFileExtension(fileName) || 'TE01';
-      if (format === 'mp3') {
-        const bytes = exportMp3(track.buffer, 192);
-        triggerDownload(bytes, `${base}_${track.label}.mp3`, 'audio/mpeg');
-      } else {
-        const depth = format === 'wav24' ? 24 : 16;
-        const bytes = exportWav(track.buffer, depth);
-        triggerDownload(bytes, `${base}_${track.label}.wav`, 'audio/wav');
-      }
-      setStatusMessage(`EXPORTED STEM // ${track.label}`);
-    },
-    [stems, fileName, setStatusMessage]
-  );
-
-  const handleExportAllStems = useCallback(
-    async (format: ExportFormat) => {
-      const zip = new JSZip();
-      const base = stripFileExtension(fileName) || 'TE01';
-      let count = 0;
-
-      (['drums', 'bass', 'vocals', 'other'] as StemType[]).forEach((id) => {
-        const track = stems[id];
-        if (!track?.buffer) return;
-        count += 1;
-        if (format === 'mp3') {
-          zip.file(`${base}_${track.label}.mp3`, exportMp3(track.buffer, 192));
-        } else {
-          const depth = format === 'wav24' ? 24 : 16;
-          zip.file(`${base}_${track.label}.wav`, exportWav(track.buffer, depth));
-        }
-      });
-
-      if (count === 0) return;
-      const blob = await zip.generateAsync({ type: 'blob' });
-      triggerDownload(blob, `${base}_STEMS_${format.toUpperCase()}.zip`, 'application/zip');
-      setStatusMessage(`EXPORTED ${count} STEMS ZIP`);
-    },
-    [stems, fileName, setStatusMessage]
   );
 
   // Global keyboard shortcuts
@@ -881,7 +691,7 @@ export default function App() {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".wav,.mp3,.flac,.ogg,.aac,.m4a,audio/*"
+        accept=".wav,.mp3,.flac,.ogg,.aac,.m4a,.aif,.aiff,audio/*"
         className="hidden"
         data-testid="audio-file-input"
         onChange={handleFileInputChange}
@@ -908,7 +718,6 @@ export default function App() {
           canUndo={undoStack.length > 0}
           canRedo={redoStack.length > 0}
           zoom={zoom}
-          stemsStatus={stemsStatus}
           onImportFile={() => fileInputRef.current?.click()}
           onExport={() => {
             setExportScope(hasSelection ? 'selection' : 'wholeFile');
@@ -927,10 +736,6 @@ export default function App() {
           onOpenPitchShift={() => setActiveModal('pitchShift')}
           onOpenSaturator={() => setActiveModal('saturator')}
           onOpenMultiband={() => setActiveModal('multibandC4')}
-          onSeparateStems={() => {
-            stemSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-            void handleSeparateStems();
-          }}
           onUndo={undo}
           onRedo={redo}
           onZoomIn={handleZoomIn}
@@ -943,7 +748,7 @@ export default function App() {
       </div>
 
       {/* MAIN WAVEFORM WORKSPACE */}
-      <div className="flex-1 min-h-[280px] flex flex-col">
+      <div className="flex-1 min-h-0 flex flex-col">
         <WaveformCanvas
           buffer={buffer}
           markers={markers}
@@ -968,6 +773,7 @@ export default function App() {
           }}
           onScrollChange={setScrollOffsetSec}
           onDropAudioFile={(file) => void handleLoadAudioFile(file)}
+          onImportClick={() => fileInputRef.current?.click()}
           onSplit={handleSplit}
           onCut={handleCut}
           onDelete={() => handleDelete(true)}
@@ -981,8 +787,8 @@ export default function App() {
         />
       </div>
 
-      {/* BOTTOM SPLIT RACK: C4 MULTIBAND + 4-STEM AI SEPARATION */}
-      <div className="shrink-0 lg:h-[348px] grid grid-cols-1 lg:grid-cols-2 gap-1.5">
+      {/* BOTTOM SPLIT RACK: C4 MULTIBAND (LEFT) + TIME STRETCH / PITCH SHIFT (RIGHT) */}
+      <div className="shrink-0 lg:h-[360px] grid grid-cols-1 lg:grid-cols-2 gap-1.5">
         <div className="min-w-0 h-full">
           <MultibandC4Rack
             params={multibandC4}
@@ -994,26 +800,23 @@ export default function App() {
           />
         </div>
 
-        <div ref={stemSectionRef} className="min-w-0 h-full">
-          <StemSeparatorPanel
-            hasBuffer={Boolean(buffer)}
-            stems={stems}
-            status={stemsStatus}
-            progress={stemsProgress}
-            engine={stemsEngine}
-            stemsPlaying={stemsPlaying}
-            error={stemsError}
-            onSeparate={() => void handleSeparateStems()}
-            onUpdateStem={handleUpdateStem}
-            onToggleStemsPlay={handleToggleStemsPlay}
-            onSendToEditor={handleSendStemToEditor}
-            onExportStem={handleExportStem}
-            onExportAllStems={(fmt) => void handleExportAllStems(fmt)}
+        <div className="min-w-0 h-full">
+          <PitchShiftRack
+            buffer={buffer}
+            selection={selection}
+            editorBpm={bpm}
+            params={pitchShift}
+            compareActive={Boolean(pitchShiftCompareB)}
+            isExpandedOpen={activeModal === 'pitchShift'}
+            onChange={updatePitchShift}
+            onToggleCompare={togglePitchShiftCompare}
+            onOpenExpanded={() => setActiveModal('pitchShift')}
+            onRender={handleRenderPitchShift}
           />
         </div>
       </div>
 
-      {/* PITCH SHIFT + BPM TIME STRETCH MODAL */}
+      {/* EXPANDED PITCH SHIFT + BPM TIME STRETCH MODAL */}
       <PitchShiftModal
         isOpen={activeModal === 'pitchShift'}
         buffer={buffer}

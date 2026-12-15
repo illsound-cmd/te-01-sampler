@@ -13,9 +13,6 @@ import {
   PitchShiftParams,
   SaturatorParams,
   SelectionRegion,
-  StemEngineMode,
-  StemTrack,
-  StemType,
   ThemeMode,
 } from '../types/audio';
 import { generateDemoSample } from '../audio/demoSamples';
@@ -138,55 +135,6 @@ export const DEFAULT_C4_TELEMETRY: C4MeterTelemetry = {
   fftBins: null,
 };
 
-function createEmptyStems(): Record<StemType, StemTrack> {
-  return {
-    drums: {
-      id: 'drums',
-      label: 'DRUMS',
-      buffer: null,
-      volume: 1.0,
-      solo: false,
-      mute: false,
-      levelL: 0,
-      levelR: 0,
-      peaks: [],
-    },
-    bass: {
-      id: 'bass',
-      label: 'BASS',
-      buffer: null,
-      volume: 1.0,
-      solo: false,
-      mute: false,
-      levelL: 0,
-      levelR: 0,
-      peaks: [],
-    },
-    vocals: {
-      id: 'vocals',
-      label: 'VOCALS',
-      buffer: null,
-      volume: 1.0,
-      solo: false,
-      mute: false,
-      levelL: 0,
-      levelR: 0,
-      peaks: [],
-    },
-    other: {
-      id: 'other',
-      label: 'SAMPLES',
-      buffer: null,
-      volume: 1.0,
-      solo: false,
-      mute: false,
-      levelL: 0,
-      levelR: 0,
-      peaks: [],
-    },
-  };
-}
-
 export interface EditorActions {
   setTheme: (theme: ThemeMode) => void;
   toggleTheme: () => void;
@@ -231,11 +179,6 @@ export interface EditorActions {
   updateMultibandC4: (partial: Partial<MultibandC4Params>) => void;
   updateC4Band: (bandId: C4BandId, partial: Partial<C4BandParams>) => void;
   setC4Telemetry: (telemetry: Partial<C4MeterTelemetry>) => void;
-  setStemsStatus: (status: AudioState['stemsStatus'], progress?: number, error?: string | null) => void;
-  setStemsEngine: (engine: StemEngineMode) => void;
-  setStemsTracks: (tracks: Partial<Record<StemType, Partial<StemTrack>>>) => void;
-  updateStemTrack: (id: StemType, partial: Partial<StemTrack>) => void;
-  setStemsPlaying: (playing: boolean) => void;
   setStatusMessage: (msg: string) => void;
 }
 
@@ -269,12 +212,6 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
   saturator: { ...DEFAULT_SATURATOR },
   multibandC4: structuredClone(DEFAULT_MULTIBAND_C4),
   c4Telemetry: { ...DEFAULT_C4_TELEMETRY },
-  stems: createEmptyStems(),
-  stemsStatus: 'idle',
-  stemsProgress: 0,
-  stemsEngine: 'htdemucs',
-  stemsPlaying: false,
-  stemsError: null,
   statusMessage: 'READY // LOMKA_BREAK_100BPM.WAV LOADED',
 
   setTheme: (theme) => {
@@ -334,10 +271,6 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
         targetBpm: bpm,
         ratio: 1.0,
       },
-      stems: createEmptyStems(),
-      stemsStatus: 'idle',
-      stemsProgress: 0,
-      stemsPlaying: false,
       statusMessage: options?.statusMessage ?? `LOADED // ${fileName.toUpperCase()}`,
     });
   },
@@ -556,34 +489,5 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
       },
     })),
 
-  setStemsStatus: (stemsStatus, progress, stemsError = null) =>
-    set((state) => ({
-      stemsStatus,
-      stemsProgress: progress !== undefined ? progress : state.stemsProgress,
-      stemsError,
-    })),
-
-  setStemsEngine: (stemsEngine) => set({ stemsEngine }),
-
-  setStemsTracks: (tracks) =>
-    set((state) => {
-      const next = { ...state.stems };
-      (Object.keys(tracks) as StemType[]).forEach((k) => {
-        if (tracks[k]) {
-          next[k] = { ...next[k], ...tracks[k] };
-        }
-      });
-      return { stems: next };
-    }),
-
-  updateStemTrack: (id, partial) =>
-    set((state) => ({
-      stems: {
-        ...state.stems,
-        [id]: { ...state.stems[id], ...partial },
-      },
-    })),
-
-  setStemsPlaying: (stemsPlaying) => set({ stemsPlaying }),
   setStatusMessage: (statusMessage) => set({ statusMessage }),
 }));

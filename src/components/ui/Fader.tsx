@@ -6,13 +6,16 @@ export interface FaderProps {
   max: number;
   step?: number;
   defaultValue?: number;
+  referenceValue?: number;
   orientation?: 'vertical' | 'horizontal';
+  fluid?: boolean;
   thumbColor?: 'orange' | 'neutral';
   height?: number;
   width?: number;
   label?: string;
   disabled?: boolean;
   className?: string;
+  testId?: string;
   onChange: (value: number) => void;
 }
 
@@ -34,24 +37,52 @@ export function Fader({
   max,
   step,
   defaultValue,
+  referenceValue,
   orientation = 'vertical',
+  fluid = false,
   thumbColor = 'orange',
   height,
   width,
   label,
   disabled = false,
   className = '',
+  testId,
   onChange,
 }: FaderProps) {
   const isVertical = orientation === 'vertical';
-  const trackWidth = width ?? (isVertical ? 22 : 140);
-  const trackHeight = height ?? (isVertical ? 96 : 22);
-
-  const thumbW = isVertical ? Math.min(20, Math.max(14, trackWidth - 2)) : 9;
-  const thumbH = isVertical ? 9 : Math.min(18, Math.max(14, trackHeight - 2));
+  const fallbackWidth = width ?? (isVertical ? 22 : 160);
+  const trackHeight = height ?? (isVertical ? 96 : 20);
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const [measuredWidth, setMeasuredWidth] = useState<number>(fallbackWidth);
   const [isDragging, setIsDragging] = useState(false);
+
+  useEffect(() => {
+    if (isVertical || !fluid) {
+      setMeasuredWidth(fallbackWidth);
+      return;
+    }
+    const el = containerRef.current;
+    if (!el) return;
+
+    const updateWidth = () => {
+      const w = Math.floor(el.getBoundingClientRect().width);
+      if (w > 20) {
+        setMeasuredWidth(w);
+      }
+    };
+    updateWidth();
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => updateWidth());
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+  }, [isVertical, fluid, fallbackWidth]);
+
+  const trackWidth = isVertical || !fluid ? fallbackWidth : measuredWidth;
+  const thumbW = isVertical ? Math.min(20, Math.max(14, trackWidth - 2)) : 10;
+  const thumbH = isVertical ? 9 : Math.min(16, Math.max(12, trackHeight - 2));
 
   const dragRef = useRef<{
     active: boolean;
@@ -73,7 +104,9 @@ export function Fader({
   const span = max - min || 1;
   const norm = clamp((value - min) / span, 0, 1);
 
-  const usableSpan = isVertical ? Math.max(1, trackHeight - thumbH) : Math.max(1, trackWidth - thumbW);
+  const usableSpan = isVertical
+    ? Math.max(1, trackHeight - thumbH)
+    : Math.max(1, trackWidth - thumbW);
 
   const handlePointerDown = useCallback(
     (e: PointerEvent<HTMLDivElement>) => {
@@ -84,17 +117,22 @@ export function Fader({
       el.setPointerCapture(e.pointerId);
 
       const rect = el.getBoundingClientRect();
+      const liveWidth = rect.width > 20 ? rect.width : trackWidth;
+      const liveUsableSpan = isVertical
+        ? Math.max(1, trackHeight - thumbH)
+        : Math.max(1, liveWidth - thumbW);
+
       const pos = isVertical ? e.clientY - rect.top : e.clientX - rect.left;
       const thumbCenter = isVertical
-        ? thumbH / 2 + (1 - norm) * usableSpan
-        : thumbW / 2 + norm * usableSpan;
-      const hitThumb = Math.abs(pos - thumbCenter) <= (isVertical ? thumbH : thumbW) * 0.8;
+        ? thumbH / 2 + (1 - norm) * liveUsableSpan
+        : thumbW / 2 + norm * liveUsableSpan;
+      const hitThumb = Math.abs(pos - thumbCenter) <= (isVertical ? thumbH : thumbW) * 0.9;
 
       let startVal = value;
       if (!hitThumb && !e.shiftKey) {
         const clickNorm = isVertical
-          ? clamp(1 - (pos - thumbH / 2) / usableSpan, 0, 1)
-          : clamp((pos - thumbW / 2) / usableSpan, 0, 1);
+          ? clamp(1 - (pos - thumbH / 2) / liveUsableSpan, 0, 1)
+          : clamp((pos - thumbW / 2) / liveUsableSpan, 0, 1);
         startVal = quantize(min + clickNorm * (max - min), min, max, step);
         if (startVal !== value) {
           onChange(startVal);
@@ -109,7 +147,7 @@ export function Fader({
       };
       setIsDragging(true);
     },
-    [disabled, min, max, step, value, norm, isVertical, thumbH, thumbW, usableSpan, onChange]
+    [disabled, min, max, step, value, norm, isVertical, thumbH, thumbW, trackWidth, trackHeight, onChange]
   );
 
   const handlePointerMove = useCallback(
@@ -122,8 +160,13 @@ export function Fader({
       drag.lastPos = currentPos;
       if (deltaPx === 0) return;
 
+      const elWidth = containerRef.current?.getBoundingClientRect().width ?? trackWidth;
+      const liveSpan = isVertical
+        ? Math.max(1, trackHeight - thumbH)
+        : Math.max(1, (elWidth > 20 ? elWidth : trackWidth) - thumbW);
+
       const sensitivity = e.shiftKey ? 0.1 : 1.0;
-      const deltaVal = (deltaPx / usableSpan) * (hi - lo) * sensitivity;
+      const deltaVal = (deltaPx / liveSpan) * (hi - lo) * sensitivity;
       drag.rawValue = clamp(drag.rawValue + deltaVal, lo, hi);
       const next = quantize(drag.rawValue, lo, hi, st);
       if (next !== drag.lastEmitted) {
@@ -131,7 +174,7 @@ export function Fader({
         emit(next);
       }
     },
-    [isVertical, usableSpan]
+    [isVertical, trackWidth, trackHeight, thumbH, thumbW]
   );
 
   const endDrag = useCallback((e: PointerEvent<HTMLDivElement>) => {
@@ -176,6 +219,15 @@ export function Fader({
   const thumbBg =
     thumbColor === 'orange' ? 'var(--te-accent-orange)' : 'var(--te-thumb-neutral)';
 
+  const refTarget =
+    referenceValue !== undefined
+      ? referenceValue
+      : min < 0 && max > 0
+        ? 0
+        : undefined;
+  const showRefTick = refTarget !== undefined && refTarget > min && refTarget < max;
+  const refNorm = showRefTick ? clamp((refTarget - min) / span, 0, 1) : 0;
+
   const thumbOffsetStyle = isVertical
     ? {
         width: `${thumbW}px`,
@@ -194,7 +246,7 @@ export function Fader({
 
   return (
     <div
-      className={`inline-flex flex-col items-center gap-1 select-none ${
+      className={`${!isVertical && fluid ? 'flex w-full' : 'inline-flex'} flex-col items-center gap-1 select-none ${
         disabled ? 'opacity-45 pointer-events-none' : ''
       } ${className}`}
     >
@@ -207,6 +259,7 @@ export function Fader({
         ref={containerRef}
         role="slider"
         tabIndex={disabled ? -1 : 0}
+        data-testid={testId}
         aria-label={label ?? 'Hardware fader'}
         aria-orientation={orientation}
         aria-valuemin={min}
@@ -222,9 +275,9 @@ export function Fader({
         title={`${label ? `${label}: ` : ''}${value.toFixed(step && step < 1 ? 2 : 1)} (Drag, Shift = fine, Dbl-click = reset)`}
         className={`relative outline-none rounded-sm focus-visible:ring-1 focus-visible:ring-[var(--te-accent-orange)] ${
           isVertical ? 'cursor-ns-resize' : 'cursor-ew-resize'
-        }`}
+        } ${!isVertical && fluid ? 'w-full' : ''}`}
         style={{
-          width: `${trackWidth}px`,
+          width: !isVertical && fluid ? '100%' : `${trackWidth}px`,
           height: `${trackHeight}px`,
           touchAction: 'none',
         }}
@@ -244,7 +297,7 @@ export function Fader({
                   boxShadow: 'inset 0 0 0 1px var(--te-border)',
                 }
               : {
-                  height: '3px',
+                  height: '4px',
                   left: `${Math.floor(thumbW / 2)}px`,
                   right: `${Math.floor(thumbW / 2)}px`,
                   top: '50%',
@@ -255,8 +308,8 @@ export function Fader({
           }
         />
 
-        {/* Center/Zero reference notch on track */}
-        {min < 0 && max > 0 && (
+        {/* Center/Reference notch on track */}
+        {showRefTick && (
           <div
             className="absolute pointer-events-none"
             style={
@@ -265,15 +318,15 @@ export function Fader({
                     height: '1px',
                     width: `${thumbW - 4}px`,
                     left: '50%',
-                    top: `${thumbH / 2 + (1 - (0 - min) / span) * usableSpan}px`,
+                    top: `${thumbH / 2 + (1 - refNorm) * usableSpan}px`,
                     transform: 'translateX(-50%)',
                     backgroundColor: 'var(--te-border-strong)',
                   }
                 : {
                     width: '1px',
-                    height: `${thumbH - 4}px`,
+                    height: `${thumbH - 2}px`,
                     top: '50%',
-                    left: `${thumbW / 2 + ((0 - min) / span) * usableSpan}px`,
+                    left: `${thumbW / 2 + refNorm * usableSpan}px`,
                     transform: 'translateY(-50%)',
                     backgroundColor: 'var(--te-border-strong)',
                   }

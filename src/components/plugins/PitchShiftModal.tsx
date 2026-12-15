@@ -16,7 +16,27 @@ import {
 import { Fader } from '../ui/Fader';
 import { Knob } from '../ui/Knob';
 import { BarMeter } from '../ui/VUMeter';
-import { IconClose, IconPitchShift, IconPlay, IconSpeaker, IconStop } from '../ui/TEIcons';
+import {
+  IconClose,
+  IconExpand,
+  IconPitchShift,
+  IconPlay,
+  IconSpeaker,
+  IconStop,
+} from '../ui/TEIcons';
+
+export interface PitchShiftRackProps {
+  buffer: AudioBufferSnapshot | null;
+  selection: { startSec: number; endSec: number } | null;
+  editorBpm: number;
+  params: PitchShiftParams;
+  compareActive: boolean;
+  isExpandedOpen?: boolean;
+  onChange: (partial: Partial<PitchShiftParams>) => void;
+  onToggleCompare: () => void;
+  onOpenExpanded: () => void;
+  onRender: (result: AudioBufferSnapshot, scope: 'wholeFile' | 'selection') => void;
+}
 
 export interface PitchShiftModalProps {
   isOpen: boolean;
@@ -43,29 +63,145 @@ function formatSigned(val: number, decimals: number): string {
   return `${val > 0 ? '+' : ''}${val.toFixed(decimals)}`;
 }
 
-export function PitchShiftModal({
-  isOpen,
+interface HorizontalFaderRowProps {
+  label: string;
+  minLabel: string;
+  maxLabel: string;
+  valueLabel: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  defaultValue: number;
+  referenceValue?: number;
+  thumbColor: 'orange' | 'neutral';
+  disabled?: boolean;
+  accentValue?: 'orange' | 'teal' | 'neutral';
+  compact?: boolean;
+  testId?: string;
+  valueTestId?: string;
+  onChange: (v: number) => void;
+}
+
+function HorizontalFaderRow({
+  label,
+  minLabel,
+  maxLabel,
+  valueLabel,
+  value,
+  min,
+  max,
+  step,
+  defaultValue,
+  referenceValue,
+  thumbColor,
+  disabled = false,
+  accentValue = 'neutral',
+  compact = false,
+  testId,
+  valueTestId,
+  onChange,
+}: HorizontalFaderRowProps) {
+  const valueColor =
+    accentValue === 'orange'
+      ? 'text-[var(--te-accent-orange)]'
+      : accentValue === 'teal'
+        ? 'text-[var(--te-accent-teal)]'
+        : 'text-[var(--te-text-primary)]';
+
+  return (
+    <div
+      className={`flex items-center gap-2 rounded-[4px] border border-[var(--te-border)] bg-[var(--te-bg-inset)] ${
+        compact ? 'px-2 py-0.5 min-h-[26px]' : 'px-3 py-1.5 min-h-[34px]'
+      } transition-opacity ${disabled ? 'opacity-45' : ''}`}
+    >
+      <span
+        className={`font-mono-te font-semibold tracking-wider uppercase shrink-0 ${
+          compact ? 'w-[62px] text-[9px]' : 'w-[74px] text-[10px]'
+        } ${accentValue === 'teal' ? 'text-[var(--te-accent-teal)]' : 'text-[var(--te-text-secondary)]'}`}
+      >
+        {label}
+      </span>
+
+      <span
+        className={`hidden sm:inline-block font-mono-te text-right text-[var(--te-text-muted)] tabular-nums whitespace-nowrap shrink-0 ${
+          compact ? 'w-[44px] text-[8px]' : 'w-[50px] text-[9px]'
+        }`}
+      >
+        {minLabel}
+      </span>
+
+      <div className="flex-1 min-w-[80px] flex items-center">
+        <Fader
+          value={value}
+          min={min}
+          max={max}
+          step={step}
+          defaultValue={defaultValue}
+          referenceValue={referenceValue}
+          orientation="horizontal"
+          fluid
+          thumbColor={thumbColor}
+          height={compact ? 18 : 22}
+          disabled={disabled}
+          testId={testId}
+          label={label}
+          onChange={onChange}
+          className="[&>span]:hidden"
+        />
+      </div>
+
+      <span
+        className={`hidden sm:inline-block font-mono-te text-left text-[var(--te-text-muted)] tabular-nums whitespace-nowrap shrink-0 ${
+          compact ? 'w-[44px] text-[8px]' : 'w-[50px] text-[9px]'
+        }`}
+      >
+        {maxLabel}
+      </span>
+
+      <span
+        data-testid={valueTestId}
+        className={`rounded-[3px] border border-[var(--te-border)] bg-[var(--te-bg-panel)] text-right font-mono-te font-semibold tabular-nums shrink-0 ${
+          compact ? 'w-[62px] px-1.5 py-0.5 text-[9.5px]' : 'w-[70px] px-2 py-0.5 text-[10.5px]'
+        } ${valueColor}`}
+      >
+        {valueLabel}
+      </span>
+    </div>
+  );
+}
+
+interface UsePitchShiftControllerArgs {
+  active: boolean;
+  buffer: AudioBufferSnapshot | null;
+  selection: { startSec: number; endSec: number } | null;
+  editorBpm: number;
+  params: PitchShiftParams;
+  onChange: (partial: Partial<PitchShiftParams>) => void;
+  onRender: (result: AudioBufferSnapshot, scope: 'wholeFile' | 'selection') => void;
+  onAfterRender?: () => void;
+}
+
+function usePitchShiftController({
+  active,
   buffer,
   selection,
   editorBpm,
   params,
-  compareActive,
   onChange,
-  onToggleCompare,
   onRender,
-  onClose,
-}: PitchShiftModalProps) {
+  onAfterRender,
+}: UsePitchShiftControllerArgs) {
   const previewRef = useRef<PitchShiftPreviewPlayer | null>(null);
   const refSynthRef = useRef<ReferencePitchSynth | null>(null);
   const fallbackCtxRef = useRef<AudioContext | null>(null);
-  const wasOpenRef = useRef(false);
+  const wasActiveRef = useRef(false);
 
   const [isPreviewing, setIsPreviewing] = useState(false);
   const [meterLevel, setMeterLevel] = useState(0);
   const [meterPeak, setMeterPeak] = useState(0);
   const [isRendering, setIsRendering] = useState(false);
 
-  // Editable draft strings for BPM inputs so typing multi-digit numbers isn't interrupted
   const [sourceBpmDraft, setSourceBpmDraft] = useState(params.sourceBpm.toFixed(1));
   const [targetBpmDraft, setTargetBpmDraft] = useState(params.targetBpm.toFixed(1));
   const [editingSourceBpm, setEditingSourceBpm] = useState(false);
@@ -102,7 +238,6 @@ export function PitchShiftModal({
     [params.referencePitch.note, params.referencePitch.detuneCents]
   );
 
-  // Sync draft BPM text when params update externally
   useEffect(() => {
     if (!editingSourceBpm) {
       setSourceBpmDraft(params.sourceBpm.toFixed(1));
@@ -115,9 +250,8 @@ export function PitchShiftModal({
     }
   }, [params.targetBpm, editingTargetBpm]);
 
-  // Seed sourceBpm from editorBpm on open when uncustomized
   useEffect(() => {
-    if (isOpen && !wasOpenRef.current) {
+    if (active && !wasActiveRef.current) {
       if (
         editorBpm > 0 &&
         Math.abs(params.sourceBpm - editorBpm) > 0.05 &&
@@ -130,8 +264,8 @@ export function PitchShiftModal({
         });
       }
     }
-    wasOpenRef.current = isOpen;
-  }, [isOpen, editorBpm, params.sourceBpm, params.targetBpm, params.ratio, onChange]);
+    wasActiveRef.current = active;
+  }, [active, editorBpm, params.sourceBpm, params.targetBpm, params.ratio, onChange]);
 
   const stopAllAudio = useCallback(() => {
     previewRef.current?.stop();
@@ -141,14 +275,12 @@ export function PitchShiftModal({
     setMeterPeak(0);
   }, []);
 
-  // Stop audio when modal closes
   useEffect(() => {
-    if (!isOpen) {
+    if (!active) {
       stopAllAudio();
     }
-  }, [isOpen, stopAllAudio]);
+  }, [active, stopAllAudio]);
 
-  // Dispose audio contexts on unmount
   useEffect(() => {
     return () => {
       previewRef.current?.dispose();
@@ -160,39 +292,21 @@ export function PitchShiftModal({
     };
   }, []);
 
-  // Escape key closes modal
   useEffect(() => {
-    if (!isOpen) return;
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        stopAllAudio();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [isOpen, onClose, stopAllAudio]);
-
-  // Live preview parameter updates
-  useEffect(() => {
-    if (isOpen && isPreviewing) {
+    if (active && isPreviewing) {
       previewRef.current?.updateParams(params);
     }
-  }, [isOpen, isPreviewing, params]);
+  }, [active, isPreviewing, params]);
 
-  // Restart preview if scope or buffer changes while previewing
   useEffect(() => {
-    if (isOpen && isPreviewing && buffer) {
+    if (active && isPreviewing && buffer) {
       void previewRef.current?.start(buffer, params, selection);
     }
-    // Only re-trigger when scope/buffer/selection boundaries change while previewing
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeScope, buffer, selection?.startSec, selection?.endSec]);
 
-  // Output level meter animation frame loop while previewing
   useEffect(() => {
-    if (!isOpen || !isPreviewing) {
+    if (!active || !isPreviewing) {
       setMeterLevel(0);
       setMeterPeak(0);
       return;
@@ -217,14 +331,13 @@ export function PitchShiftModal({
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [isOpen, isPreviewing]);
+  }, [active, isPreviewing]);
 
-  // Reference Pitch Sine Generator synchronization
   useEffect(() => {
     const synth = refSynthRef.current;
     if (!synth) return;
 
-    if (!isOpen || !params.referencePitch.enabled) {
+    if (!active || !params.referencePitch.enabled) {
       synth.stop();
       return;
     }
@@ -259,7 +372,7 @@ export function PitchShiftModal({
       );
     }
   }, [
-    isOpen,
+    active,
     params.referencePitch.enabled,
     params.referencePitch.note,
     params.referencePitch.detuneCents,
@@ -341,15 +454,589 @@ export function PitchShiftModal({
           : buffer;
       const result = processPitchShiftOffline(inputSlice, params);
       onRender(result, activeScope);
+      onAfterRender?.();
     } finally {
       setIsRendering(false);
     }
-  }, [buffer, isRendering, stopAllAudio, activeScope, selection, params, onRender]);
+  }, [buffer, isRendering, stopAllAudio, activeScope, selection, params, onRender, onAfterRender]);
+
+  return {
+    hasSelection,
+    activeScope,
+    sourceDurationSec,
+    projectedDurationSec,
+    pitchDeltaSt,
+    refFreqHz,
+    isPreviewing,
+    meterLevel,
+    meterPeak,
+    isRendering,
+    sourceBpmDraft,
+    targetBpmDraft,
+    setSourceBpmDraft,
+    setTargetBpmDraft,
+    setEditingSourceBpm,
+    setEditingTargetBpm,
+    stopAllAudio,
+    commitSourceBpm,
+    commitTargetBpm,
+    handleRatioChange,
+    handlePresetChange,
+    handleTogglePreview,
+    handleRender,
+  };
+}
+
+interface HorizontalFaderBankProps {
+  params: PitchShiftParams;
+  onChange: (partial: Partial<PitchShiftParams>) => void;
+  onRatioChange: (nextRatio: number) => void;
+  compact?: boolean;
+  prefixTestId: string;
+}
+
+function HorizontalFaderBank({
+  params,
+  onChange,
+  onRatioChange,
+  compact = false,
+  prefixTestId,
+}: HorizontalFaderBankProps) {
+  return (
+    <div className={`flex flex-col ${compact ? 'gap-1' : 'gap-1.5'}`}>
+      {/* 1. RATIO (Time-Stretch primary horizontal fader) */}
+      <HorizontalFaderRow
+        label="RATIO"
+        minLabel="0.50:1"
+        maxLabel="2.00:1"
+        valueLabel={`${params.ratio.toFixed(3)}:1`}
+        value={clampRatio(params.ratio)}
+        min={0.5}
+        max={2.0}
+        step={0.001}
+        defaultValue={1.0}
+        referenceValue={1.0}
+        thumbColor="orange"
+        accentValue="teal"
+        compact={compact}
+        testId={`${prefixTestId}-fader-ratio`}
+        valueTestId={`${prefixTestId}-ratio-readout`}
+        onChange={onRatioChange}
+      />
+
+      {/* 2. COARSE */}
+      <HorizontalFaderRow
+        label="COARSE"
+        minLabel="-12 st"
+        maxLabel="+12 st"
+        valueLabel={`${params.coarseSemitones > 0 ? `+${params.coarseSemitones}` : params.coarseSemitones} st`}
+        value={params.coarseSemitones}
+        min={-12}
+        max={12}
+        step={1}
+        defaultValue={0}
+        referenceValue={0}
+        thumbColor="orange"
+        accentValue={params.coarseSemitones !== 0 ? 'orange' : 'neutral'}
+        compact={compact}
+        testId={`${prefixTestId}-fader-coarse`}
+        valueTestId={`${prefixTestId}-coarse-readout`}
+        onChange={(v) => onChange({ coarseSemitones: Math.round(v), presetName: 'Custom' })}
+      />
+
+      {/* 3. FINE */}
+      <HorizontalFaderRow
+        label="FINE"
+        minLabel="-100 ct"
+        maxLabel="+100 ct"
+        valueLabel={`${params.fineCents > 0 ? `+${params.fineCents}` : params.fineCents} ct`}
+        value={params.fineCents}
+        min={-100}
+        max={100}
+        step={1}
+        defaultValue={0}
+        referenceValue={0}
+        thumbColor="orange"
+        compact={compact}
+        testId={`${prefixTestId}-fader-fine`}
+        onChange={(v) => onChange({ fineCents: Math.round(v), presetName: 'Custom' })}
+      />
+
+      {/* 4. GAIN */}
+      <HorizontalFaderRow
+        label="GAIN"
+        minLabel="-24 dB"
+        maxLabel="+24 dB"
+        valueLabel={`${formatSigned(params.gainDb, 1)} dB`}
+        value={params.gainDb}
+        min={-24}
+        max={24}
+        step={0.1}
+        defaultValue={0}
+        referenceValue={0}
+        thumbColor="neutral"
+        compact={compact}
+        testId={`${prefixTestId}-fader-gain`}
+        onChange={(v) => onChange({ gainDb: Number(v.toFixed(1)), presetName: 'Custom' })}
+      />
+
+      {/* 5. CROSSFADE */}
+      <HorizontalFaderRow
+        label="CROSSFADE"
+        minLabel="1 ms"
+        maxLabel="100 ms"
+        valueLabel={`${Math.round(params.crossfadeMs)} ms`}
+        value={params.crossfadeMs}
+        min={1}
+        max={100}
+        step={1}
+        defaultValue={22}
+        thumbColor="neutral"
+        disabled={!params.timeCorrection}
+        compact={compact}
+        testId={`${prefixTestId}-fader-crossfade`}
+        onChange={(v) => onChange({ crossfadeMs: Math.round(v), presetName: 'Custom' })}
+      />
+
+      {/* 6. MIN PITCH */}
+      <HorizontalFaderRow
+        label="MIN PITCH"
+        minLabel="20 Hz"
+        maxLabel="500 Hz"
+        valueLabel={`${Math.round(params.minPitchHz)} Hz`}
+        value={params.minPitchHz}
+        min={20}
+        max={500}
+        step={1}
+        defaultValue={60}
+        thumbColor="neutral"
+        disabled={!params.timeCorrection}
+        compact={compact}
+        testId={`${prefixTestId}-fader-minpitch`}
+        onChange={(v) => onChange({ minPitchHz: Math.round(v), presetName: 'Custom' })}
+      />
+
+      {/* 7. ACCURACY */}
+      <HorizontalFaderRow
+        label="ACCURACY"
+        minLabel="SOUND"
+        maxLabel="RHYTHM"
+        valueLabel={
+          params.accuracy < 0
+            ? `SND ${params.accuracy}`
+            : params.accuracy > 0
+              ? `RHY +${params.accuracy}`
+              : '0 BAL'
+        }
+        value={params.accuracy}
+        min={-50}
+        max={50}
+        step={1}
+        defaultValue={0}
+        referenceValue={0}
+        thumbColor="neutral"
+        disabled={!params.timeCorrection}
+        compact={compact}
+        testId={`${prefixTestId}-fader-accuracy`}
+        onChange={(v) => onChange({ accuracy: Math.round(v), presetName: 'Custom' })}
+      />
+    </div>
+  );
+}
+
+/**
+ * Compact docked bottom-right Time-Stretch / Pitch Shift rack panel.
+ */
+export function PitchShiftRack({
+  buffer,
+  selection,
+  editorBpm,
+  params,
+  compareActive,
+  isExpandedOpen = false,
+  onChange,
+  onToggleCompare,
+  onOpenExpanded,
+  onRender,
+}: PitchShiftRackProps) {
+  const ctrl = usePitchShiftController({
+    active: !isExpandedOpen,
+    buffer,
+    selection,
+    editorBpm,
+    params,
+    onChange,
+    onRender,
+  });
+
+  const meterDbLabel =
+    ctrl.meterLevel <= 0.0005 ? '-INF' : `${(20 * Math.log10(ctrl.meterLevel)).toFixed(1)}`;
+
+  return (
+    <section
+      data-testid="pitch-rack-panel"
+      className="te-panel flex flex-col justify-between h-full min-h-0 overflow-hidden select-none"
+    >
+      {/* Header */}
+      <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-[var(--te-border)] shrink-0">
+        <div className="flex items-center gap-1.5 min-w-0 truncate">
+          <span className="font-mono-te text-[11px] font-semibold tracking-wider uppercase text-[var(--te-text-primary)]">
+            TIME STRETCH
+          </span>
+          <span className="font-mono-te text-[11px] tracking-wider uppercase text-[var(--te-text-muted)] truncate">
+            // PITCH SHIFT LEGACY
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={onToggleCompare}
+            data-testid="pitch-rack-compare-btn"
+            className={`te-btn px-1.5 py-0.5 text-[9.5px] font-semibold uppercase ${
+              compareActive
+                ? '!border-[var(--te-accent-orange)] !bg-[var(--te-accent-orange-tint)] !text-[var(--te-accent-orange)]'
+                : ''
+            }`}
+            title="A/B Compare with factory default"
+          >
+            {compareActive ? 'CMP B' : 'CMP A'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onChange({ bypass: !params.bypass })}
+            data-testid="pitch-rack-bypass-btn"
+            className={`te-btn px-1.5 py-0.5 text-[9.5px] font-semibold uppercase ${
+              params.bypass
+                ? '!border-[var(--te-accent-orange)] !bg-[var(--te-accent-orange-tint)] !text-[var(--te-accent-orange)]'
+                : ''
+            }`}
+          >
+            BYP
+          </button>
+
+          <button
+            type="button"
+            disabled={!buffer}
+            onClick={ctrl.handleTogglePreview}
+            data-testid="pitch-rack-preview-btn"
+            className={`te-btn inline-flex items-center gap-1 px-2 py-0.5 text-[9.5px] font-semibold uppercase ${
+              ctrl.isPreviewing
+                ? '!border-[var(--te-accent-orange)] !bg-[var(--te-accent-orange)] !text-white'
+                : ''
+            }`}
+            title="Audition Time Stretch / Pitch Shift"
+          >
+            {ctrl.isPreviewing ? <IconStop size={10} /> : <IconPlay size={10} />}
+            <span>{ctrl.isPreviewing ? 'STOP' : 'PREVIEW'}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!buffer || ctrl.isRendering}
+            onClick={ctrl.handleRender}
+            data-testid="pitch-rack-render-btn"
+            className="te-btn-orange px-2.5 py-0.5 text-[9.5px] tracking-wider uppercase"
+          >
+            {ctrl.isRendering ? 'RENDER...' : 'RENDER'}
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenExpanded}
+            data-testid="pitch-rack-expand-btn"
+            className="te-btn inline-flex items-center gap-1 px-1.5 py-0.5 text-[9.5px] uppercase"
+            title="Open full Pitch Shift Legacy dialog"
+          >
+            <IconExpand size={10} />
+            <span className="hidden xl:inline">EXPAND</span>
+          </button>
+        </div>
+      </div>
+
+      {/* BPM Sync Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-b border-[var(--te-border)] bg-[var(--te-bg-inset)] shrink-0">
+        <div className="flex items-center gap-1.5">
+          <label className="flex items-center gap-1">
+            <span className="font-mono-te text-[9px] uppercase text-[var(--te-text-muted)]">SRC</span>
+            <input
+              type="number"
+              step="0.1"
+              min={20}
+              max={400}
+              value={ctrl.sourceBpmDraft}
+              data-testid="pitch-rack-source-bpm"
+              onFocus={() => ctrl.setEditingSourceBpm(true)}
+              onChange={(e) => {
+                ctrl.setSourceBpmDraft(e.target.value);
+                const parsed = parseFloat(e.target.value);
+                if (Number.isFinite(parsed) && parsed >= 20 && parsed <= 400) {
+                  ctrl.commitSourceBpm(parsed);
+                }
+              }}
+              onBlur={() => {
+                ctrl.setEditingSourceBpm(false);
+                const parsed = parseFloat(ctrl.sourceBpmDraft);
+                if (Number.isFinite(parsed)) ctrl.commitSourceBpm(parsed);
+                else ctrl.setSourceBpmDraft(params.sourceBpm.toFixed(1));
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur();
+              }}
+              className="w-[54px] rounded-[3px] border border-[var(--te-border)] bg-[var(--te-bg-elevated)] px-1.5 py-0.5 text-right font-mono-te text-[10.5px] font-semibold text-[var(--te-text-primary)] outline-none focus:border-[var(--te-accent-orange)] tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+            />
+          </label>
+
+          <span className="font-mono-te text-[10px] text-[var(--te-accent-orange)] font-bold">→</span>
+
+          <label className="flex items-center gap-1">
+            <span className="font-mono-te text-[9px] uppercase text-[var(--te-text-muted)]">TGT</span>
+            <input
+              type="number"
+              step="0.1"
+              min={15}
+              max={600}
+              value={ctrl.targetBpmDraft}
+              data-testid="pitch-rack-target-bpm"
+              onFocus={() => ctrl.setEditingTargetBpm(true)}
+              onChange={(e) => {
+                ctrl.setTargetBpmDraft(e.target.value);
+                const parsed = parseFloat(e.target.value);
+                const minT = Math.max(15, params.sourceBpm / 2.0);
+                const maxT = Math.min(600, params.sourceBpm / 0.5);
+                if (Number.isFinite(parsed) && parsed >= minT && parsed <= maxT) {
+                  ctrl.commitTargetBpm(parsed);
+                }
+              }}
+              onBlur={() => {
+                ctrl.setEditingTargetBpm(false);
+                const parsed = parseFloat(ctrl.targetBpmDraft);
+                if (Number.isFinite(parsed)) ctrl.commitTargetBpm(parsed);
+                else ctrl.setTargetBpmDraft(params.targetBpm.toFixed(1));
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur();
+              }}
+              className="w-[54px] rounded-[3px] border border-[var(--te-border)] bg-[var(--te-bg-elevated)] px-1.5 py-0.5 text-right font-mono-te text-[10.5px] font-semibold text-[var(--te-accent-teal)] outline-none focus:border-[var(--te-accent-teal)] tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+            />
+          </label>
+
+          <div className="inline-flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => ctrl.commitTargetBpm(params.targetBpm * 0.5)}
+              className="te-btn px-1 py-0.5 text-[9px]"
+              title="Half Target BPM"
+            >
+              ½x
+            </button>
+            <button
+              type="button"
+              onClick={() => ctrl.commitTargetBpm(params.targetBpm * 2.0)}
+              className="te-btn px-1 py-0.5 text-[9px]"
+              title="Double Target BPM"
+            >
+              2x
+            </button>
+            <button
+              type="button"
+              onClick={() => ctrl.commitTargetBpm(params.targetBpm - 1)}
+              className="te-btn px-1 py-0.5 text-[9px]"
+              title="-1 BPM"
+            >
+              -1
+            </button>
+            <button
+              type="button"
+              onClick={() => ctrl.commitTargetBpm(params.targetBpm + 1)}
+              className="te-btn px-1 py-0.5 text-[9px]"
+              title="+1 BPM"
+            >
+              +1
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <span
+            data-testid="pitch-rack-sync-readout"
+            className="hidden sm:inline-block font-mono-te text-[9.5px] text-[var(--te-text-secondary)] tabular-nums"
+          >
+            {ctrl.sourceDurationSec.toFixed(2)}s→{ctrl.projectedDurationSec.toFixed(2)}s{' '}
+            <span className="text-[var(--te-border-strong)]">|</span>{' '}
+            <span
+              className={
+                Math.abs(ctrl.pitchDeltaSt) > 0.01
+                  ? 'text-[var(--te-accent-orange)]'
+                  : 'text-[var(--te-accent-teal)]'
+              }
+            >
+              {formatSigned(ctrl.pitchDeltaSt, 2)}st
+            </span>
+          </span>
+
+          <button
+            type="button"
+            onClick={() => onChange({ timeCorrection: !params.timeCorrection, presetName: 'Custom' })}
+            data-testid="pitch-rack-time-corr"
+            className={`rounded-[3px] border px-1.5 py-0.5 font-mono-te text-[9px] font-semibold uppercase cursor-pointer transition-colors ${
+              params.timeCorrection
+                ? 'border-[var(--te-accent-teal)] bg-[var(--te-accent-teal-dim)] text-[var(--te-accent-teal)]'
+                : 'border-[var(--te-accent-orange)] bg-[var(--te-accent-orange-tint)] text-[var(--te-accent-orange)]'
+            }`}
+            title="Toggle WSOLA Time Correction vs Varispeed"
+          >
+            {params.timeCorrection ? 'WSOLA' : 'VARI'}
+          </button>
+        </div>
+      </div>
+
+      {/* Horizontal Faders Bank */}
+      <div className="flex-1 min-h-0 px-3 py-1.5 flex flex-col justify-center overflow-y-auto te-scrollbar">
+        <HorizontalFaderBank
+          params={params}
+          onChange={onChange}
+          onRatioChange={ctrl.handleRatioChange}
+          compact
+          prefixTestId="pitch-rack"
+        />
+      </div>
+
+      {/* Compact Footer */}
+      <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-t border-[var(--te-border)] bg-[var(--te-bg-elevated)] shrink-0">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <select
+            value={
+              PITCH_SHIFT_PRESETS.some((p) => p.name === params.presetName)
+                ? params.presetName
+                : 'Custom'
+            }
+            onChange={(e) => ctrl.handlePresetChange(e.target.value)}
+            aria-label="Time Stretch Preset"
+            data-testid="pitch-rack-preset-select"
+            className="max-w-[140px] rounded-[3px] border border-[var(--te-border)] bg-[var(--te-bg-inset)] px-1.5 py-0.5 font-mono-te text-[9.5px] text-[var(--te-text-primary)] outline-none focus:border-[var(--te-accent-orange)]"
+          >
+            {PITCH_SHIFT_PRESETS.map((p) => (
+              <option key={p.name} value={p.name}>
+                {p.name}
+              </option>
+            ))}
+            {!PITCH_SHIFT_PRESETS.some((p) => p.name === params.presetName) && (
+              <option value="Custom">Custom</option>
+            )}
+          </select>
+
+          <button
+            type="button"
+            onClick={() =>
+              onChange({
+                referencePitch: {
+                  ...params.referencePitch,
+                  enabled: !params.referencePitch.enabled,
+                },
+              })
+            }
+            className={`rounded-[3px] border px-1.5 py-0.5 font-mono-te text-[9px] font-semibold uppercase cursor-pointer ${
+              params.referencePitch.enabled
+                ? 'border-[var(--te-accent-teal)] bg-[var(--te-accent-teal)] text-[#0A0A0A]'
+                : 'border-[var(--te-border)] bg-[var(--te-bg-inset)] text-[var(--te-text-muted)] hover:text-[var(--te-text-primary)]'
+            }`}
+            title={`Toggle Reference Pitch Sine (${params.referencePitch.note} ${ctrl.refFreqHz.toFixed(1)}Hz)`}
+          >
+            REF {params.referencePitch.note}
+          </button>
+        </div>
+
+        <div className="hidden sm:flex items-center gap-1.5 rounded-[3px] border border-[var(--te-border)] bg-[var(--te-bg-inset)] px-2 py-0.5">
+          <span className="font-mono-te text-[8.5px] text-[var(--te-text-muted)]">OUT</span>
+          <BarMeter
+            level={ctrl.meterLevel}
+            peak={ctrl.meterPeak}
+            orientation="horizontal"
+            color="teal"
+            width={64}
+            height={6}
+          />
+          <span className="w-[30px] text-right font-mono-te text-[8.5px] text-[var(--te-text-secondary)] tabular-nums">
+            {meterDbLabel}
+          </span>
+        </div>
+
+        <div className="inline-flex rounded-[3px] border border-[var(--te-border)] bg-[var(--te-bg-inset)] p-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => onChange({ targetScope: 'wholeFile' })}
+            className={`px-1.5 py-0.5 rounded-[2px] font-mono-te text-[9px] font-medium uppercase cursor-pointer ${
+              ctrl.activeScope === 'wholeFile'
+                ? 'bg-[var(--te-bg-active)] text-[var(--te-text-primary)]'
+                : 'text-[var(--te-text-muted)]'
+            }`}
+          >
+            WHOLE
+          </button>
+          <button
+            type="button"
+            disabled={!ctrl.hasSelection}
+            onClick={() => onChange({ targetScope: 'selection' })}
+            className={`px-1.5 py-0.5 rounded-[2px] font-mono-te text-[9px] font-medium uppercase cursor-pointer disabled:opacity-35 ${
+              ctrl.activeScope === 'selection'
+                ? 'bg-[var(--te-bg-active)] text-[var(--te-text-primary)]'
+                : 'text-[var(--te-text-muted)]'
+            }`}
+          >
+            SEL
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * Full expanded Pitch Shift Legacy + BPM Time-Stretch AudioSuite modal with horizontal faders.
+ */
+export function PitchShiftModal({
+  isOpen,
+  buffer,
+  selection,
+  editorBpm,
+  params,
+  compareActive,
+  onChange,
+  onToggleCompare,
+  onRender,
+  onClose,
+}: PitchShiftModalProps) {
+  const ctrl = usePitchShiftController({
+    active: isOpen,
+    buffer,
+    selection,
+    editorBpm,
+    params,
+    onChange,
+    onRender,
+  });
+
+  const { stopAllAudio } = ctrl;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        stopAllAudio();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [isOpen, onClose, stopAllAudio]);
 
   if (!isOpen) return null;
 
   const meterDbLabel =
-    meterLevel <= 0.0005 ? '-INF' : `${(20 * Math.log10(meterLevel)).toFixed(1)} dB`;
+    ctrl.meterLevel <= 0.0005 ? '-INF' : `${(20 * Math.log10(ctrl.meterLevel)).toFixed(1)} dB`;
 
   return (
     <div
@@ -360,13 +1047,13 @@ export function PitchShiftModal({
       data-testid="pitch-shift-modal"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) {
-          stopAllAudio();
+          ctrl.stopAllAudio();
           onClose();
         }
       }}
     >
       <div
-        className="w-full max-w-[880px] max-h-[94vh] overflow-y-auto te-scrollbar rounded-[6px] border border-[var(--te-border-strong)] bg-[var(--te-bg-panel)] text-[var(--te-text-primary)]"
+        className="w-full max-w-[820px] max-h-[94vh] overflow-y-auto te-scrollbar rounded-[6px] border border-[var(--te-border-strong)] bg-[var(--te-bg-panel)] text-[var(--te-text-primary)]"
         style={{ boxShadow: 'var(--te-shadow-floating)' }}
       >
         {/* TITLE BAR */}
@@ -404,7 +1091,7 @@ export function PitchShiftModal({
             <button
               type="button"
               onClick={() => {
-                stopAllAudio();
+                ctrl.stopAllAudio();
                 onClose();
               }}
               aria-label="Close Pitch Shift"
@@ -419,7 +1106,6 @@ export function PitchShiftModal({
         {/* AUDIOSUITE HEADER OPTIONS */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--te-border)] bg-[var(--te-bg-panel)] px-4 py-2">
           <div className="flex flex-wrap items-center gap-2">
-            {/* Stereo / Mono */}
             <div
               className="inline-flex rounded-[4px] border border-[var(--te-border)] bg-[var(--te-bg-inset)] p-0.5"
               role="group"
@@ -449,7 +1135,6 @@ export function PitchShiftModal({
               </button>
             </div>
 
-            {/* Create Continuous File / Entire Selection */}
             <div
               className="inline-flex rounded-[4px] border border-[var(--te-border)] bg-[var(--te-bg-inset)] p-0.5"
               role="group"
@@ -480,7 +1165,6 @@ export function PitchShiftModal({
             </div>
           </div>
 
-          {/* Presets */}
           <div className="flex items-center gap-2">
             <span className="font-mono-te text-[9px] uppercase tracking-wider text-[var(--te-text-muted)]">
               PRESET
@@ -491,7 +1175,7 @@ export function PitchShiftModal({
                   ? params.presetName
                   : 'Custom'
               }
-              onChange={(e) => handlePresetChange(e.target.value)}
+              onChange={(e) => ctrl.handlePresetChange(e.target.value)}
               aria-label="Pitch Shift Preset"
               data-testid="pitch-preset-select"
               className="rounded-[4px] border border-[var(--te-border)] bg-[var(--te-bg-inset)] px-2.5 py-1 font-mono-te text-[11px] text-[var(--te-text-primary)] outline-none focus:border-[var(--te-accent-orange)]"
@@ -512,7 +1196,6 @@ export function PitchShiftModal({
         <div className="border-b border-[var(--te-border)] bg-[var(--te-bg-inset)] px-4 py-2.5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3">
-              {/* Source BPM */}
               <label className="flex items-center gap-1.5">
                 <span className="font-mono-te text-[9px] font-semibold tracking-wider uppercase text-[var(--te-text-secondary)]">
                   SOURCE BPM
@@ -522,29 +1205,27 @@ export function PitchShiftModal({
                   step="0.1"
                   min={20}
                   max={400}
-                  value={sourceBpmDraft}
+                  value={ctrl.sourceBpmDraft}
                   data-testid="source-bpm-input"
-                  onFocus={() => setEditingSourceBpm(true)}
+                  onFocus={() => ctrl.setEditingSourceBpm(true)}
                   onChange={(e) => {
-                    setSourceBpmDraft(e.target.value);
+                    ctrl.setSourceBpmDraft(e.target.value);
                     const parsed = parseFloat(e.target.value);
                     if (Number.isFinite(parsed) && parsed >= 20 && parsed <= 400) {
-                      commitSourceBpm(parsed);
+                      ctrl.commitSourceBpm(parsed);
                     }
                   }}
                   onBlur={() => {
-                    setEditingSourceBpm(false);
-                    const parsed = parseFloat(sourceBpmDraft);
+                    ctrl.setEditingSourceBpm(false);
+                    const parsed = parseFloat(ctrl.sourceBpmDraft);
                     if (Number.isFinite(parsed)) {
-                      commitSourceBpm(parsed);
+                      ctrl.commitSourceBpm(parsed);
                     } else {
-                      setSourceBpmDraft(params.sourceBpm.toFixed(1));
+                      ctrl.setSourceBpmDraft(params.sourceBpm.toFixed(1));
                     }
                   }}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.currentTarget.blur();
-                    }
+                    if (e.key === 'Enter') e.currentTarget.blur();
                   }}
                   className="w-[72px] rounded-[4px] border border-[var(--te-border)] bg-[var(--te-bg-elevated)] px-2 py-1 text-right font-mono-te text-xs font-semibold text-[var(--te-text-primary)] outline-none focus:border-[var(--te-accent-orange)]"
                 />
@@ -552,7 +1233,6 @@ export function PitchShiftModal({
 
               <span className="font-mono-te text-xs text-[var(--te-accent-orange)] font-bold">→</span>
 
-              {/* Target BPM + quick nudges */}
               <div className="flex items-center gap-1.5">
                 <label className="flex items-center gap-1.5">
                   <span className="font-mono-te text-[9px] font-semibold tracking-wider uppercase text-[var(--te-text-secondary)]">
@@ -563,31 +1243,29 @@ export function PitchShiftModal({
                     step="0.1"
                     min={15}
                     max={600}
-                    value={targetBpmDraft}
+                    value={ctrl.targetBpmDraft}
                     data-testid="target-bpm-input"
-                    onFocus={() => setEditingTargetBpm(true)}
+                    onFocus={() => ctrl.setEditingTargetBpm(true)}
                     onChange={(e) => {
-                      setTargetBpmDraft(e.target.value);
+                      ctrl.setTargetBpmDraft(e.target.value);
                       const parsed = parseFloat(e.target.value);
                       const minT = Math.max(15, params.sourceBpm / 2.0);
                       const maxT = Math.min(600, params.sourceBpm / 0.5);
                       if (Number.isFinite(parsed) && parsed >= minT && parsed <= maxT) {
-                        commitTargetBpm(parsed);
+                        ctrl.commitTargetBpm(parsed);
                       }
                     }}
                     onBlur={() => {
-                      setEditingTargetBpm(false);
-                      const parsed = parseFloat(targetBpmDraft);
+                      ctrl.setEditingTargetBpm(false);
+                      const parsed = parseFloat(ctrl.targetBpmDraft);
                       if (Number.isFinite(parsed)) {
-                        commitTargetBpm(parsed);
+                        ctrl.commitTargetBpm(parsed);
                       } else {
-                        setTargetBpmDraft(params.targetBpm.toFixed(1));
+                        ctrl.setTargetBpmDraft(params.targetBpm.toFixed(1));
                       }
                     }}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.currentTarget.blur();
-                      }
+                      if (e.key === 'Enter') e.currentTarget.blur();
                     }}
                     className="w-[72px] rounded-[4px] border border-[var(--te-border)] bg-[var(--te-bg-elevated)] px-2 py-1 text-right font-mono-te text-xs font-semibold text-[var(--te-accent-teal)] outline-none focus:border-[var(--te-accent-teal)]"
                   />
@@ -596,7 +1274,7 @@ export function PitchShiftModal({
                 <div className="inline-flex items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => commitTargetBpm(params.targetBpm * 0.5)}
+                    onClick={() => ctrl.commitTargetBpm(params.targetBpm * 0.5)}
                     className="te-btn px-1.5 py-1 text-[10px]"
                     title="Half Target BPM (2x Stretch)"
                   >
@@ -604,7 +1282,7 @@ export function PitchShiftModal({
                   </button>
                   <button
                     type="button"
-                    onClick={() => commitTargetBpm(params.targetBpm * 2.0)}
+                    onClick={() => ctrl.commitTargetBpm(params.targetBpm * 2.0)}
                     className="te-btn px-1.5 py-1 text-[10px]"
                     title="Double Target BPM (0.5x Stretch)"
                   >
@@ -612,7 +1290,7 @@ export function PitchShiftModal({
                   </button>
                   <button
                     type="button"
-                    onClick={() => commitTargetBpm(params.targetBpm - 1)}
+                    onClick={() => ctrl.commitTargetBpm(params.targetBpm - 1)}
                     className="te-btn px-1.5 py-1 text-[10px]"
                     title="Decrease Target BPM by 1"
                   >
@@ -620,7 +1298,7 @@ export function PitchShiftModal({
                   </button>
                   <button
                     type="button"
-                    onClick={() => commitTargetBpm(params.targetBpm + 1)}
+                    onClick={() => ctrl.commitTargetBpm(params.targetBpm + 1)}
                     className="te-btn px-1.5 py-1 text-[10px]"
                     title="Increase Target BPM by 1"
                   >
@@ -630,7 +1308,6 @@ export function PitchShiftModal({
               </div>
             </div>
 
-            {/* Live Monospace Sync Telemetry Readout */}
             <div
               data-testid="pitch-sync-readout"
               className="rounded-[4px] border border-[var(--te-border)] bg-[var(--te-bg-panel)] px-2.5 py-1 font-mono-te text-[10px] tracking-tight text-[var(--te-text-secondary)] tabular-nums"
@@ -642,7 +1319,7 @@ export function PitchShiftModal({
               <span>
                 Duration:{' '}
                 <strong className="text-[var(--te-text-primary)]">
-                  {sourceDurationSec.toFixed(2)}s → {projectedDurationSec.toFixed(2)}s
+                  {ctrl.sourceDurationSec.toFixed(2)}s → {ctrl.projectedDurationSec.toFixed(2)}s
                 </strong>
               </span>
               <span className="mx-1.5 text-[var(--te-border-strong)]">|</span>
@@ -650,235 +1327,30 @@ export function PitchShiftModal({
                 Pitch Delta:{' '}
                 <strong
                   className={
-                    Math.abs(pitchDeltaSt) > 0.01
+                    Math.abs(ctrl.pitchDeltaSt) > 0.01
                       ? 'text-[var(--te-accent-orange)]'
                       : 'text-[var(--te-accent-teal)]'
                   }
                 >
-                  {formatSigned(pitchDeltaSt, 2)} st
+                  {formatSigned(ctrl.pitchDeltaSt, 2)} st
                 </strong>
               </span>
             </div>
           </div>
         </div>
 
-        {/* MAIN 7-FADER BANK */}
-        <div className="px-4 py-4 border-b border-[var(--te-border)]">
-          <div className="grid grid-cols-4 sm:grid-cols-7 gap-2.5">
-            {/* 1. GAIN */}
-            <div className="flex flex-col items-center justify-between rounded-[4px] border border-[var(--te-border)] bg-[var(--te-bg-inset)] px-2 py-2.5">
-              <span className="font-mono-te text-[9px] font-semibold tracking-wider text-[var(--te-text-secondary)]">
-                GAIN
-              </span>
-              <span className="my-1 rounded-[3px] border border-[var(--te-border)] bg-[var(--te-bg-panel)] px-1.5 py-0.5 font-mono-te text-[10px] font-medium text-[var(--te-text-primary)] tabular-nums">
-                {formatSigned(params.gainDb, 1)} dB
-              </span>
-              <Fader
-                value={params.gainDb}
-                min={-24}
-                max={24}
-                step={0.1}
-                defaultValue={0}
-                orientation="vertical"
-                thumbColor="neutral"
-                height={132}
-                width={26}
-                label={undefined}
-                onChange={(v) => onChange({ gainDb: Number(v.toFixed(1)), presetName: 'Custom' })}
-              />
-              <div className="mt-1 flex w-full justify-between font-mono-te text-[8px] text-[var(--te-text-muted)]">
-                <span>-24</span>
-                <span>0</span>
-                <span>+24</span>
-              </div>
-            </div>
-
-            {/* 2. COARSE */}
-            <div className="flex flex-col items-center justify-between rounded-[4px] border border-[var(--te-border)] bg-[var(--te-bg-inset)] px-2 py-2.5">
-              <span className="font-mono-te text-[9px] font-semibold tracking-wider text-[var(--te-text-secondary)]">
-                COARSE
-              </span>
-              <span className="my-1 rounded-[3px] border border-[var(--te-border)] bg-[var(--te-bg-panel)] px-1.5 py-0.5 font-mono-te text-[10px] font-medium text-[var(--te-accent-orange)] tabular-nums">
-                {params.coarseSemitones > 0 ? `+${params.coarseSemitones}` : params.coarseSemitones} st
-              </span>
-              <Fader
-                value={params.coarseSemitones}
-                min={-12}
-                max={12}
-                step={1}
-                defaultValue={0}
-                orientation="vertical"
-                thumbColor="orange"
-                height={132}
-                width={26}
-                onChange={(v) => onChange({ coarseSemitones: Math.round(v), presetName: 'Custom' })}
-              />
-              <div className="mt-1 flex w-full justify-between font-mono-te text-[8px] text-[var(--te-text-muted)]">
-                <span>-12</span>
-                <span>0</span>
-                <span>+12</span>
-              </div>
-            </div>
-
-            {/* 3. FINE */}
-            <div className="flex flex-col items-center justify-between rounded-[4px] border border-[var(--te-border)] bg-[var(--te-bg-inset)] px-2 py-2.5">
-              <span className="font-mono-te text-[9px] font-semibold tracking-wider text-[var(--te-text-secondary)]">
-                FINE
-              </span>
-              <span className="my-1 rounded-[3px] border border-[var(--te-border)] bg-[var(--te-bg-panel)] px-1.5 py-0.5 font-mono-te text-[10px] font-medium text-[var(--te-text-primary)] tabular-nums">
-                {params.fineCents > 0 ? `+${params.fineCents}` : params.fineCents} ct
-              </span>
-              <Fader
-                value={params.fineCents}
-                min={-100}
-                max={100}
-                step={1}
-                defaultValue={0}
-                orientation="vertical"
-                thumbColor="orange"
-                height={132}
-                width={26}
-                onChange={(v) => onChange({ fineCents: Math.round(v), presetName: 'Custom' })}
-              />
-              <div className="mt-1 flex w-full justify-between font-mono-te text-[8px] text-[var(--te-text-muted)]">
-                <span>-100</span>
-                <span>0</span>
-                <span>+100</span>
-              </div>
-            </div>
-
-            {/* 4. RATIO */}
-            <div className="flex flex-col items-center justify-between rounded-[4px] border border-[var(--te-border)] bg-[var(--te-bg-inset)] px-2 py-2.5">
-              <span className="font-mono-te text-[9px] font-semibold tracking-wider text-[var(--te-accent-teal)]">
-                RATIO
-              </span>
-              <span
-                data-testid="ratio-readout"
-                className="my-1 rounded-[3px] border border-[var(--te-border)] bg-[var(--te-bg-panel)] px-1.5 py-0.5 font-mono-te text-[10px] font-semibold text-[var(--te-accent-teal)] tabular-nums"
-              >
-                {params.ratio.toFixed(3)}:1
-              </span>
-              <Fader
-                value={clampRatio(params.ratio)}
-                min={0.5}
-                max={2.0}
-                step={0.001}
-                defaultValue={1.0}
-                orientation="vertical"
-                thumbColor="orange"
-                height={132}
-                width={26}
-                onChange={handleRatioChange}
-              />
-              <div className="mt-1 flex w-full justify-between font-mono-te text-[8px] text-[var(--te-text-muted)]">
-                <span>0.5</span>
-                <span>1.0</span>
-                <span>2.0</span>
-              </div>
-            </div>
-
-            {/* 5. CROSSFADE */}
-            <div
-              className={`flex flex-col items-center justify-between rounded-[4px] border border-[var(--te-border)] bg-[var(--te-bg-inset)] px-2 py-2.5 transition-opacity ${
-                params.timeCorrection ? '' : 'opacity-50'
-              }`}
-            >
-              <span className="font-mono-te text-[9px] font-semibold tracking-wider text-[var(--te-text-secondary)]">
-                CROSSFADE
-              </span>
-              <span className="my-1 rounded-[3px] border border-[var(--te-border)] bg-[var(--te-bg-panel)] px-1.5 py-0.5 font-mono-te text-[10px] font-medium text-[var(--te-text-primary)] tabular-nums">
-                {Math.round(params.crossfadeMs)} ms
-              </span>
-              <Fader
-                value={params.crossfadeMs}
-                min={1}
-                max={100}
-                step={1}
-                defaultValue={22}
-                orientation="vertical"
-                thumbColor="neutral"
-                height={132}
-                width={26}
-                disabled={!params.timeCorrection}
-                onChange={(v) => onChange({ crossfadeMs: Math.round(v), presetName: 'Custom' })}
-              />
-              <div className="mt-1 flex w-full justify-between font-mono-te text-[8px] text-[var(--te-text-muted)]">
-                <span>1ms</span>
-                <span>100</span>
-              </div>
-            </div>
-
-            {/* 6. MIN PITCH */}
-            <div
-              className={`flex flex-col items-center justify-between rounded-[4px] border border-[var(--te-border)] bg-[var(--te-bg-inset)] px-2 py-2.5 transition-opacity ${
-                params.timeCorrection ? '' : 'opacity-50'
-              }`}
-            >
-              <span className="font-mono-te text-[9px] font-semibold tracking-wider text-[var(--te-text-secondary)]">
-                MIN PITCH
-              </span>
-              <span className="my-1 rounded-[3px] border border-[var(--te-border)] bg-[var(--te-bg-panel)] px-1.5 py-0.5 font-mono-te text-[10px] font-medium text-[var(--te-text-primary)] tabular-nums">
-                {Math.round(params.minPitchHz)} Hz
-              </span>
-              <Fader
-                value={params.minPitchHz}
-                min={20}
-                max={500}
-                step={1}
-                defaultValue={60}
-                orientation="vertical"
-                thumbColor="neutral"
-                height={132}
-                width={26}
-                disabled={!params.timeCorrection}
-                onChange={(v) => onChange({ minPitchHz: Math.round(v), presetName: 'Custom' })}
-              />
-              <div className="mt-1 flex w-full justify-between font-mono-te text-[8px] text-[var(--te-text-muted)]">
-                <span>20</span>
-                <span>500</span>
-              </div>
-            </div>
-
-            {/* 7. ACCURACY */}
-            <div
-              className={`col-span-2 sm:col-span-1 flex flex-col items-center justify-between rounded-[4px] border border-[var(--te-border)] bg-[var(--te-bg-inset)] px-2 py-2.5 transition-opacity ${
-                params.timeCorrection ? '' : 'opacity-50'
-              }`}
-            >
-              <span className="font-mono-te text-[9px] font-semibold tracking-wider text-[var(--te-text-secondary)]">
-                ACCURACY
-              </span>
-              <span className="my-1 rounded-[3px] border border-[var(--te-border)] bg-[var(--te-bg-panel)] px-1.5 py-0.5 font-mono-te text-[10px] font-medium text-[var(--te-text-primary)] tabular-nums">
-                {params.accuracy < 0
-                  ? `SND ${params.accuracy}`
-                  : params.accuracy > 0
-                    ? `RHY +${params.accuracy}`
-                    : '0 BAL'}
-              </span>
-              <Fader
-                value={params.accuracy}
-                min={-50}
-                max={50}
-                step={1}
-                defaultValue={0}
-                orientation="vertical"
-                thumbColor="neutral"
-                height={132}
-                width={26}
-                disabled={!params.timeCorrection}
-                onChange={(v) => onChange({ accuracy: Math.round(v), presetName: 'Custom' })}
-              />
-              <div className="mt-1 flex w-full justify-between font-mono-te text-[8px] text-[var(--te-text-muted)]">
-                <span>SOUND</span>
-                <span>RHYTHM</span>
-              </div>
-            </div>
-          </div>
+        {/* REDESIGNED HORIZONTAL 7-FADER BANK */}
+        <div className="px-4 py-3 border-b border-[var(--te-border)]">
+          <HorizontalFaderBank
+            params={params}
+            onChange={onChange}
+            onRatioChange={ctrl.handleRatioChange}
+            prefixTestId="pitch"
+          />
         </div>
 
         {/* TIME CORRECTION & REFERENCE PITCH SECTION */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3 border-b border-[var(--te-border)] px-4 py-3">
-          {/* Time Correction Toggle Panel */}
           <div className="md:col-span-5 flex flex-col justify-between rounded-[4px] border border-[var(--te-border)] bg-[var(--te-bg-inset)] p-3">
             <div className="flex items-center justify-between gap-2">
               <label className="flex items-center gap-2.5 cursor-pointer select-none">
@@ -912,7 +1384,6 @@ export function PitchShiftModal({
             </p>
           </div>
 
-          {/* Reference Pitch Sine Generator Box */}
           <div className="md:col-span-7 flex flex-wrap items-center justify-between gap-3 rounded-[4px] border border-[var(--te-border)] bg-[var(--te-bg-inset)] p-3">
             <div className="flex flex-col gap-2 min-w-[160px]">
               <div className="flex items-center gap-2">
@@ -941,7 +1412,7 @@ export function PitchShiftModal({
                   REFERENCE PITCH
                 </button>
                 <span className="font-mono-te text-[10px] text-[var(--te-text-secondary)] tabular-nums">
-                  {refFreqHz.toFixed(1)} Hz
+                  {ctrl.refFreqHz.toFixed(1)} Hz
                 </span>
               </div>
 
@@ -1009,22 +1480,21 @@ export function PitchShiftModal({
 
         {/* FOOTER STRIP */}
         <div className="flex flex-wrap items-center justify-between gap-3 bg-[var(--te-bg-elevated)] px-4 py-3">
-          {/* Audition + Bypass + Output Meter */}
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
               disabled={!buffer}
-              onClick={handleTogglePreview}
+              onClick={ctrl.handleTogglePreview}
               data-testid="pitch-preview-btn"
               className={`inline-flex items-center gap-1.5 rounded-[4px] border px-3 py-1.5 font-mono-te text-[11px] font-semibold uppercase cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
-                isPreviewing
+                ctrl.isPreviewing
                   ? 'border-[var(--te-accent-orange)] bg-[var(--te-accent-orange)] text-white'
                   : 'border-[var(--te-border)] bg-[var(--te-bg-panel)] text-[var(--te-text-primary)] hover:border-[var(--te-border-strong)]'
               }`}
             >
               <IconSpeaker size={14} />
-              {isPreviewing ? <IconStop size={13} /> : <IconPlay size={13} />}
-              <span>{isPreviewing ? 'STOP' : 'PREVIEW'}</span>
+              {ctrl.isPreviewing ? <IconStop size={13} /> : <IconPlay size={13} />}
+              <span>{ctrl.isPreviewing ? 'STOP' : 'PREVIEW'}</span>
             </button>
 
             <button
@@ -1045,8 +1515,8 @@ export function PitchShiftModal({
                 OUT
               </span>
               <BarMeter
-                level={meterLevel}
-                peak={meterPeak}
+                level={ctrl.meterLevel}
+                peak={ctrl.meterPeak}
                 orientation="horizontal"
                 color="teal"
                 width={110}
@@ -1058,7 +1528,6 @@ export function PitchShiftModal({
             </div>
           </div>
 
-          {/* Scope + Render */}
           <div className="flex items-center gap-2.5">
             <div
               className="inline-flex rounded-[4px] border border-[var(--te-border)] bg-[var(--te-bg-inset)] p-0.5"
@@ -1070,7 +1539,7 @@ export function PitchShiftModal({
                 onClick={() => onChange({ targetScope: 'wholeFile' })}
                 data-testid="pitch-scope-whole"
                 className={`px-2.5 py-1 rounded-[3px] font-mono-te text-[10px] font-medium uppercase cursor-pointer transition-colors ${
-                  activeScope === 'wholeFile'
+                  ctrl.activeScope === 'wholeFile'
                     ? 'bg-[var(--te-bg-active)] text-[var(--te-text-primary)]'
                     : 'text-[var(--te-text-muted)] hover:text-[var(--te-text-secondary)]'
                 }`}
@@ -1079,11 +1548,11 @@ export function PitchShiftModal({
               </button>
               <button
                 type="button"
-                disabled={!hasSelection}
+                disabled={!ctrl.hasSelection}
                 onClick={() => onChange({ targetScope: 'selection' })}
                 data-testid="pitch-scope-selection"
                 className={`px-2.5 py-1 rounded-[3px] font-mono-te text-[10px] font-medium uppercase cursor-pointer transition-colors disabled:opacity-35 disabled:cursor-not-allowed ${
-                  activeScope === 'selection'
+                  ctrl.activeScope === 'selection'
                     ? 'bg-[var(--te-bg-active)] text-[var(--te-text-primary)]'
                     : 'text-[var(--te-text-muted)] hover:text-[var(--te-text-secondary)]'
                 }`}
@@ -1094,12 +1563,12 @@ export function PitchShiftModal({
 
             <button
               type="button"
-              disabled={!buffer || isRendering}
-              onClick={handleRender}
+              disabled={!buffer || ctrl.isRendering}
+              onClick={ctrl.handleRender}
               data-testid="pitch-render-btn"
               className="te-btn-orange px-4 py-1.5 text-xs tracking-wider uppercase"
             >
-              {isRendering ? 'RENDERING...' : 'RENDER'}
+              {ctrl.isRendering ? 'RENDERING...' : 'RENDER'}
             </button>
           </div>
         </div>

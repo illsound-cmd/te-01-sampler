@@ -41,6 +41,7 @@ export interface WaveformCanvasProps {
   onZoomChange?: (zoom: number, scrollOffsetSec: number) => void;
   onScrollChange?: (scrollOffsetSec: number) => void;
   onDropAudioFile?: (file: File) => void;
+  onImportClick?: () => void;
   onSplit?: () => void;
   onCut?: () => void;
   onDelete?: () => void;
@@ -1194,35 +1195,69 @@ export function WaveformCanvas(props: WaveformCanvasProps) {
     [stageSize, hitTest, onRemoveMarker, selection, onChangeSelection]
   );
 
-  const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
+  const hasFilesPayload = (dt: DataTransfer | null): boolean => {
+    if (!dt) return false;
+    const types = dt.types ? Array.from(dt.types) : [];
+    return types.includes('Files') || (dt.files?.length ?? 0) > 0 || (dt.items?.length ?? 0) > 0;
+  };
+
+  const extractDroppedAudioFile = (dt: DataTransfer | null): File | null => {
+    if (!dt) return null;
+    const candidates: File[] = [];
+    if (dt.files && dt.files.length > 0) {
+      candidates.push(...Array.from(dt.files));
+    } else if (dt.items && dt.items.length > 0) {
+      for (const item of Array.from(dt.items)) {
+        if (item.kind === 'file') {
+          const f = item.getAsFile();
+          if (f) candidates.push(f);
+        }
+      }
+    }
+    if (candidates.length === 0) return null;
+    const audioMatch = candidates.find(
+      (f) =>
+        f.type.startsWith('audio/') ||
+        /\.(wav|mp3|flac|ogg|aac|m4a|aif|aiff|opus|webm)$/i.test(f.name)
+    );
+    return audioMatch ?? candidates[0];
+  };
+
+  const handleDragEnter = (e: DragEvent<HTMLElement>) => {
     e.preventDefault();
     e.stopPropagation();
     dragDepthRef.current += 1;
-    if (e.dataTransfer.types.includes('Files')) {
+    if (hasFilesPayload(e.dataTransfer)) {
+      e.dataTransfer.dropEffect = 'copy';
       setIsDragOver(true);
     }
   };
 
-  const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
+  const handleDragOver = (e: DragEvent<HTMLElement>) => {
     e.preventDefault();
     e.stopPropagation();
+    if (hasFilesPayload(e.dataTransfer)) {
+      e.dataTransfer.dropEffect = 'copy';
+      if (!isDragOver) setIsDragOver(true);
+    }
   };
 
-  const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+  const handleDragLeave = (e: DragEvent<HTMLElement>) => {
     e.preventDefault();
     e.stopPropagation();
     dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-    if (dragDepthRef.current === 0) {
+    if (dragDepthRef.current <= 0) {
+      dragDepthRef.current = 0;
       setIsDragOver(false);
     }
   };
 
-  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+  const handleDrop = (e: DragEvent<HTMLElement>) => {
     e.preventDefault();
     e.stopPropagation();
     dragDepthRef.current = 0;
     setIsDragOver(false);
-    const file = e.dataTransfer.files?.[0];
+    const file = extractDroppedAudioFile(e.dataTransfer);
     if (file) {
       props.onDropAudioFile?.(file);
     }
@@ -1258,14 +1293,30 @@ export function WaveformCanvas(props: WaveformCanvasProps) {
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className="te-panel relative flex flex-col w-full overflow-hidden select-none"
+      className="te-panel relative flex flex-col flex-1 min-h-0 w-full overflow-hidden select-none"
     >
       {/* Workspace Header */}
-      <div className="h-[30px] px-3 border-b border-[var(--te-border)] flex items-center justify-between gap-2 bg-[var(--te-bg-panel)]">
+      <div className="h-[30px] shrink-0 px-3 border-b border-[var(--te-border)] flex items-center justify-between gap-2 bg-[var(--te-bg-panel)]">
         <div className="flex items-center gap-2 min-w-0">
           <span className="font-mono-te text-[10px] sm:text-[11px] font-semibold tracking-[0.05em] uppercase text-[var(--te-text-secondary)] truncate">
             MAIN WORKSPACE (WAVEFORM EDITOR)
           </span>
+          {props.onImportClick ? (
+            <button
+              type="button"
+              onClick={props.onImportClick}
+              data-testid="waveform-drop-hint"
+              title="Drag and drop any WAV/MP3/FLAC file directly into the waveform field, or click to browse"
+              className="hidden md:inline-flex items-center gap-1.5 rounded-[3px] border border-dashed border-[var(--te-border-strong)] bg-[var(--te-bg-inset)] hover:border-[var(--te-accent-orange)] hover:text-[var(--te-text-primary)] px-2 py-0.5 font-mono-te text-[9px] tracking-wider uppercase text-[var(--te-text-muted)] transition-colors cursor-pointer"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--te-accent-orange)]" />
+              <span>DROP SAMPLE HERE · WAV / MP3 / FLAC</span>
+            </button>
+          ) : (
+            <span className="hidden md:inline-flex items-center gap-1 rounded-[3px] border border-dashed border-[var(--te-border)] bg-[var(--te-bg-inset)] px-1.5 py-0.5 font-mono-te text-[9px] tracking-wider uppercase text-[var(--te-text-muted)]">
+              DROP SAMPLE HERE
+            </span>
+          )}
           {dragHudText && (
             <span className="font-mono-te text-[10px] px-1.5 py-0.5 rounded-[3px] bg-[var(--te-accent-orange-tint)] text-[var(--te-accent-orange)] tabular-nums">
               {dragHudText}
@@ -1329,7 +1380,7 @@ export function WaveformCanvas(props: WaveformCanvasProps) {
         onDoubleClick={handleDoubleClick}
         onContextMenu={handleContextMenu}
         style={{ cursor: cursorStyle, touchAction: 'none' }}
-        className="relative w-full h-[290px] sm:h-[325px] bg-[var(--te-bg-inset)] overflow-hidden"
+        className="relative flex-1 min-h-[250px] w-full bg-[var(--te-bg-inset)] overflow-hidden"
       >
         <canvas
           ref={canvasRef}
@@ -1365,12 +1416,18 @@ export function WaveformCanvas(props: WaveformCanvasProps) {
 
         {/* Drag-and-Drop Audio Upload Overlay */}
         {isDragOver && (
-          <div className="absolute inset-2 z-30 rounded-[4px] border-2 border-dashed border-[var(--te-accent-orange)] bg-[var(--te-bg-panel)]/90 flex flex-col items-center justify-center gap-1 pointer-events-none">
-            <span className="font-mono-te text-[12px] font-bold tracking-wider uppercase text-[var(--te-accent-orange)]">
-              DROP AUDIO FILE TO LOAD
+          <div
+            data-testid="waveform-drop-overlay"
+            className="absolute inset-2 z-30 rounded-[5px] border-2 border-dashed border-[var(--te-accent-orange)] bg-[var(--te-bg-panel)]/92 flex flex-col items-center justify-center gap-1.5 pointer-events-none"
+          >
+            <span className="px-2.5 py-0.5 rounded-[3px] bg-[var(--te-accent-orange)] font-mono-te text-[10px] font-bold tracking-wider uppercase text-white">
+              AUDIO IMPORT
+            </span>
+            <span className="font-mono-te text-[13px] font-bold tracking-wider uppercase text-[var(--te-text-primary)]">
+              DROP AUDIO SAMPLE TO LOAD
             </span>
             <span className="font-mono-te text-[10px] text-[var(--te-text-secondary)]">
-              WAV · MP3 · FLAC · OGG · M4A
+              WAV · MP3 · FLAC · OGG · M4A · AIFF
             </span>
           </div>
         )}

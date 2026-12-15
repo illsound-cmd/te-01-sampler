@@ -1,20 +1,25 @@
 #!/usr/bin/env python3
 """
 End-to-end Playwright verification + screenshot capture for TE-01 Sampler Workstation.
-Tests Dark & Light themes, canvas rendering, audio file upload, playback transport,
-Tap Tempo, Split/Fade/Silence/Cut/Undo/Redo, Pitch Shift (100 -> 75 BPM) & Render,
-Saturator Render, C4 Multiband crossovers/Solo/Render, 4-Stem Separation & Send to Editor,
-and WAV/MP3/ZIP export downloads.
+Verifies:
+- Removal of stem separator module
+- Dark & Light themes + 1440x900 desktop fit without overflow
+- Docked bottom-right horizontal Time-Stretch / Pitch Shift rack + horizontal fader dragging
+- Drag-and-drop audio sample loading directly into the waveform field
+- Expanded Pitch Shift modal with horizontal faders (100 -> 75 BPM) & Render
+- Saturator Render, C4 Multiband Render, Play/Pause transport, Tap Tempo, Edit ops & Undo/Redo
+- WAV 24-bit & MP3 192K downloads with zero console/page errors
 """
 
+import base64
 import os
 import sys
 import time
-import zipfile
 from playwright.sync_api import sync_playwright, Page
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 SAMPLE_BOOMBAP = os.path.join(PROJECT_ROOT, "samples", "BOOMBAP_LOOP_90BPM.wav")
+SAMPLE_ACID = os.path.join(PROJECT_ROOT, "samples", "ACID_SYNTH_125BPM.wav")
 
 
 def parse_timecode_sec(text: str) -> float:
@@ -79,16 +84,25 @@ def main() -> int:
         page.get_by_test_id("top-icon-bar").wait_for(state="visible", timeout=10000)
         page.wait_for_timeout(500)
 
-        # 1. Verify Dark Mode default, panels visible, canvases drawn, capture 01-dark-main.png
+        # 1. Confirm stem separator is completely gone & Time-Stretch rack is docked bottom-right
+        assert page.get_by_test_id("stem-separator-panel").count() == 0, "Stem separator panel should be removed"
+        assert page.get_by_test_id("btn-stems").count() == 0, "Stem toolbar button should be removed"
+        assert page.get_by_test_id("pitch-rack-panel").is_visible(), "Time-Stretch rack missing"
+
+        # Confirm all 7 faders in Time-Stretch rack are horizontal and not clipped
+        rack_faders = page.locator("[data-testid='pitch-rack-panel'] [role='slider']")
+        assert rack_faders.count() == 7, f"Expected 7 horizontal faders in rack, got {rack_faders.count()}"
+        for idx in range(7):
+            assert rack_faders.nth(idx).get_attribute("aria-orientation") == "horizontal"
+
+        # 2. Verify Dark Mode layout & capture 01-dark-main.png
         assert page.get_attribute("html", "data-theme") == "dark"
         assert "LOMKA_BREAK_100BPM.WAV" in page.get_by_test_id("file-spec-line").inner_text()
         assert page.get_by_test_id("waveform-workspace").is_visible()
         assert page.get_by_test_id("c4-rack-panel").is_visible()
-        assert page.get_by_test_id("stem-separator-panel").is_visible()
         assert_canvas_non_blank(page, "[data-testid='waveform-canvas']", "WaveformCanvas")
         assert_canvas_non_blank(page, "[data-testid='c4-rack-panel']", "C4FrequencyGraph")
 
-        # Verify 1440x900 fits cleanly without horizontal overflow
         scroll_w = page.evaluate("() => document.documentElement.scrollWidth")
         client_w = page.evaluate("() => document.documentElement.clientWidth")
         assert scroll_w <= client_w + 2, f"Horizontal overflow detected: {scroll_w} > {client_w}"
@@ -96,7 +110,7 @@ def main() -> int:
         page.screenshot(path=os.path.join(shot_dir, "01-dark-main.png"))
         print("[e2e] Captured 01-dark-main.png")
 
-        # 2. Switch to Light Mode & capture 02-light-main.png
+        # 3. Verify Light Mode & capture 02-light-main.png
         page.get_by_test_id("theme-toggle").click()
         page.wait_for_timeout(250)
         assert page.get_attribute("html", "data-theme") == "light"
@@ -105,48 +119,60 @@ def main() -> int:
         page.screenshot(path=os.path.join(shot_dir, "02-light-main.png"))
         print("[e2e] Captured 02-light-main.png")
 
-        # Switch back to Dark Mode
+        # Return to Dark Mode
         page.get_by_test_id("theme-toggle").click()
-        page.wait_for_timeout(200)
-        assert page.get_attribute("html", "data-theme") == "dark"
+        page.wait_for_timeout(150)
 
-        # 3. Test 4-Stem Separation on LOMKA_BREAK_100BPM.WAV & capture 05-stems-separated.png
-        page.get_by_test_id("separate-stems-btn").click()
-        page.get_by_test_id("stems-play-toggle").wait_for(state="visible", timeout=25000)
-        page.wait_for_timeout(300)
-        assert_canvas_non_blank(page, "[data-testid='stem-row-drums']", "StemDrumsWaveform")
-        assert_canvas_non_blank(page, "[data-testid='stem-row-bass']", "StemBassWaveform")
-        page.screenshot(path=os.path.join(shot_dir, "05-stems-separated.png"))
-        print("[e2e] Separated stems & captured 05-stems-separated.png")
+        # 4. Test horizontal fader dragging on docked Time-Stretch rack
+        coarse_slider = page.get_by_test_id("pitch-rack-fader-coarse")
+        box = coarse_slider.bounding_box()
+        assert box and box["width"] > 80, f"Horizontal fader too narrow: {box}"
+        y_mid = box["y"] + box["height"] / 2
+        x_mid = box["x"] + box["width"] / 2
+        page.mouse.move(x_mid, y_mid)
+        page.mouse.down()
+        page.mouse.move(x_mid + 48, y_mid, steps=6)
+        page.mouse.up()
+        page.wait_for_timeout(120)
+        coarse_val = float(coarse_slider.get_attribute("aria-valuenow") or "0")
+        assert coarse_val > 0, f"Horizontal drag on coarse fader did not increase value: {coarse_val}"
+        coarse_slider.dblclick()
+        page.wait_for_timeout(100)
+        assert float(coarse_slider.get_attribute("aria-valuenow") or "99") == 0.0
+        print(f"[e2e] Docked horizontal fader drag (+{coarse_val} st) & dblclick reset passed")
 
-        # 4. Test Pitch Shift Modal (100 -> 75 BPM) & capture 03-pitch-shift-modal.png
-        page.get_by_test_id("btn-pitch-shift").click()
-        page.get_by_test_id("pitch-shift-modal").wait_for(state="visible", timeout=5000)
-        target_bpm_input = page.get_by_test_id("target-bpm-input")
-        target_bpm_input.fill("75")
-        target_bpm_input.press("Enter")
-        page.wait_for_timeout(200)
-        ratio_text = page.get_by_test_id("ratio-readout").inner_text()
-        assert "1.333" in ratio_text, f"Expected 1.333:1 ratio for 100->75 BPM, got {ratio_text}"
-        sync_readout = page.get_by_test_id("pitch-sync-readout").inner_text()
-        assert "100.0" in sync_readout and "75.0" in sync_readout, f"Unexpected sync readout: {sync_readout}"
-        page.screenshot(path=os.path.join(shot_dir, "03-pitch-shift-modal.png"))
-        print("[e2e] Captured 03-pitch-shift-modal.png")
+        # 5. Test BPM sync & Render directly from docked PitchShiftRack (100 -> 75 BPM)
+        rack_target = page.get_by_test_id("pitch-rack-target-bpm")
+        rack_target.fill("75")
+        rack_target.press("Enter")
+        page.wait_for_timeout(150)
+        assert "1.333" in page.get_by_test_id("pitch-rack-ratio-readout").inner_text()
 
         dur_before = parse_timecode_sec(page.get_by_test_id("duration-time").inner_text())
-        page.get_by_test_id("pitch-render-btn").click()
-        page.get_by_test_id("pitch-shift-modal").wait_for(state="hidden", timeout=10000)
-        page.wait_for_timeout(300)
+        page.get_by_test_id("pitch-rack-render-btn").click()
+        page.wait_for_timeout(350)
         dur_after = parse_timecode_sec(page.get_by_test_id("duration-time").inner_text())
-        assert dur_after > dur_before + 2.0, f"Pitch Shift 100->75 Render did not stretch buffer: {dur_before} -> {dur_after}"
-        print(f"[e2e] Pitch Shift Render stretched duration: {dur_before:.3f}s -> {dur_after:.3f}s")
+        assert dur_after > dur_before + 2.0, f"Rack Time-Stretch Render did not stretch: {dur_before} -> {dur_after}"
+        print(f"[e2e] Docked Time-Stretch Render stretched duration: {dur_before:.3f}s -> {dur_after:.3f}s")
 
         # Undo back to 12.450s
         page.get_by_test_id("btn-undo").click()
         page.wait_for_timeout(200)
         assert abs(parse_timecode_sec(page.get_by_test_id("duration-time").inner_text()) - 12.45) < 0.05
 
-        # 5. Test Saturator Modal & capture 04-saturator-modal.png
+        # 6. Open Expanded Pitch Shift Modal & confirm horizontal faders + capture 03-pitch-shift-modal.png
+        page.get_by_test_id("pitch-rack-expand-btn").click()
+        page.get_by_test_id("pitch-shift-modal").wait_for(state="visible", timeout=5000)
+        modal_faders = page.locator("[data-testid='pitch-shift-modal'] [data-testid^='pitch-fader-']")
+        assert modal_faders.count() == 7, f"Expected 7 horizontal faders, got {modal_faders.count()}"
+        for idx in range(7):
+            assert modal_faders.nth(idx).get_attribute("aria-orientation") == "horizontal"
+        page.screenshot(path=os.path.join(shot_dir, "03-pitch-shift-modal.png"))
+        print("[e2e] Captured 03-pitch-shift-modal.png (horizontal fader modal)")
+        page.get_by_test_id("pitch-close-btn").click()
+        page.get_by_test_id("pitch-shift-modal").wait_for(state="hidden", timeout=5000)
+
+        # 7. Test Saturator Modal & capture 04-saturator-modal.png
         page.get_by_test_id("btn-saturator").click()
         page.get_by_test_id("saturator-modal").wait_for(state="visible", timeout=5000)
         page.get_by_role("button", name="Hard Valve").click()
@@ -155,63 +181,94 @@ def main() -> int:
         print("[e2e] Captured 04-saturator-modal.png")
         page.get_by_test_id("saturator-render-btn").click()
         page.get_by_test_id("saturator-modal").wait_for(state="hidden", timeout=10000)
-        page.wait_for_timeout(250)
+        page.wait_for_timeout(200)
 
-        # 6. Test Upload real WAV file (BOOMBAP_LOOP_90BPM.wav)
+        # 8. Test REAL Drag-and-Drop of BOOMBAP_LOOP_90BPM.wav directly onto the waveform stage
         assert os.path.exists(SAMPLE_BOOMBAP), f"Missing {SAMPLE_BOOMBAP}"
-        page.get_by_test_id("audio-file-input").set_input_files(SAMPLE_BOOMBAP)
+        with open(SAMPLE_BOOMBAP, "rb") as f:
+            b64_wav = base64.b64encode(f.read()).decode("ascii")
+
+        page.evaluate(
+            """([b64, name]) => {
+                const bin = atob(b64);
+                const bytes = new Uint8Array(bin.length);
+                for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                const file = new File([bytes], name, { type: 'audio/wav' });
+                const dt = new DataTransfer();
+                dt.items.add(file);
+                const stage = document.querySelector('[data-testid="waveform-stage"]');
+                stage.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt }));
+                stage.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
+                window.__TE01_TEST_DT__ = dt;
+            }""",
+            [b64_wav, "BOOMBAP_LOOP_90BPM.wav"],
+        )
+        page.get_by_test_id("waveform-drop-overlay").wait_for(state="visible", timeout=3000)
+        page.evaluate(
+            """() => {
+                const stage = document.querySelector('[data-testid="waveform-stage"]');
+                const dt = window.__TE01_TEST_DT__;
+                stage.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+                delete window.__TE01_TEST_DT__;
+            }"""
+        )
         page.wait_for_function(
             "() => (document.querySelector('[data-testid=\"file-spec-line\"]')?.textContent || '').includes('BOOMBAP_LOOP_90BPM.WAV')",
             timeout=10000,
         )
-        page.wait_for_timeout(300)
-        print("[e2e] Uploaded BOOMBAP_LOOP_90BPM.wav cleanly")
+        print("[e2e] Drag-and-drop BOOMBAP_LOOP_90BPM.wav directly onto waveform field passed")
 
-        # 7. Test Play / Pause transport advances playhead
-        page.get_by_test_id("playhead-time").inner_text()
+        # Also test dropping ACID_SYNTH_125BPM.wav via hidden input fallback check
+        assert os.path.exists(SAMPLE_ACID), f"Missing {SAMPLE_ACID}"
+        page.get_by_test_id("audio-file-input").set_input_files(SAMPLE_ACID)
+        page.wait_for_function(
+            "() => (document.querySelector('[data-testid=\"file-spec-line\"]')?.textContent || '').includes('ACID_SYNTH_125BPM.WAV')",
+            timeout=10000,
+        )
+        print("[e2e] File input ACID_SYNTH_125BPM.wav import passed")
+
+        # 9. Test Play / Pause transport advances playhead
         page.get_by_test_id("btn-play-pause").click()
-        page.wait_for_timeout(650)
+        page.wait_for_timeout(600)
         page.get_by_test_id("btn-play-pause").click()
         playhead_after = parse_timecode_sec(page.get_by_test_id("playhead-time").inner_text())
         assert playhead_after > 0.1, f"Playhead did not advance during playback: {playhead_after}"
         print(f"[e2e] Play/Pause transport advanced playhead to {playhead_after:.3f}s")
 
-        # 8. Test Tap Tempo (4 clicks ~0.50s apart -> ~120 BPM)
+        # 10. Test Tap Tempo
         tap_btn = page.get_by_test_id("btn-tap-tempo")
         for _ in range(4):
             tap_btn.click()
             time.sleep(0.5)
-        page.wait_for_timeout(150)
+        page.wait_for_timeout(120)
         bpm_val = float(page.get_by_test_id("bpm-input").input_value())
         assert 105.0 <= bpm_val <= 135.0, f"Tap Tempo BPM out of range: {bpm_val}"
         print(f"[e2e] Tap Tempo updated BPM to {bpm_val:.2f}")
 
-        # 9. Test Edit Ops (Split, Fade In, Silence, Cut, Undo, Redo)
+        # 11. Test Edit Ops (Split, Silence, Undo, Redo) & C4 Render
         dur_start = parse_timecode_sec(page.get_by_test_id("duration-time").inner_text())
         page.get_by_test_id("tool-slice").click()
-        page.wait_for_timeout(120)
+        page.wait_for_timeout(100)
         page.get_by_test_id("btn-silence").click()
         page.wait_for_timeout(150)
         dur_sil = parse_timecode_sec(page.get_by_test_id("duration-time").inner_text())
-        assert dur_sil > dur_start + 0.2, f"Silence did not lengthen buffer: {dur_start} -> {dur_sil}"
+        assert dur_sil > dur_start + 0.2
         page.get_by_test_id("btn-undo").click()
         page.wait_for_timeout(120)
         assert abs(parse_timecode_sec(page.get_by_test_id("duration-time").inner_text()) - dur_start) < 0.05
         page.get_by_test_id("btn-redo").click()
         page.wait_for_timeout(120)
         assert abs(parse_timecode_sec(page.get_by_test_id("duration-time").inner_text()) - dur_sil) < 0.05
-        print("[e2e] Edit ops (Split/Silence/Undo/Redo) passed")
 
-        # 10. Test C4 Render & Expanded Modal
         page.get_by_test_id("c4-rack-render-btn").click()
-        page.wait_for_timeout(200)
+        page.wait_for_timeout(180)
         page.get_by_test_id("c4-rack-expand-btn").click()
         page.get_by_test_id("c4-expanded-modal").wait_for(state="visible", timeout=5000)
         page.get_by_test_id("c4-modal-render-btn").click()
         page.get_by_test_id("c4-expanded-modal").wait_for(state="hidden", timeout=5000)
-        print("[e2e] C4 Rack + Expanded Modal Render passed")
+        print("[e2e] Edit ops, Undo/Redo, and C4 Rack + Modal Render passed")
 
-        # 11. Test Export Modal WAV 24-bit + MP3 192K
+        # 12. Test Export Modal WAV 24-bit + MP3 192K
         page.get_by_test_id("btn-export").click()
         page.get_by_test_id("export-modal").wait_for(state="visible", timeout=5000)
         page.get_by_role("button", name="WHOLE FILE").click()
@@ -221,7 +278,7 @@ def main() -> int:
         dl = dl_info.value
         wav_path = os.path.join(dl_dir, dl.suggested_filename)
         dl.save_as(wav_path)
-        assert os.path.getsize(wav_path) > 100000, f"Exported WAV too small: {wav_path}"
+        assert os.path.getsize(wav_path) > 100000
         print(f"[e2e] Exported WAV: {dl.suggested_filename} ({os.path.getsize(wav_path)} bytes)")
 
         page.get_by_test_id("btn-export").click()
@@ -232,25 +289,8 @@ def main() -> int:
         dl_mp3 = dl_mp3_info.value
         mp3_path = os.path.join(dl_dir, dl_mp3.suggested_filename)
         dl_mp3.save_as(mp3_path)
-        assert os.path.getsize(mp3_path) > 10000, f"Exported MP3 too small: {mp3_path}"
+        assert os.path.getsize(mp3_path) > 10000
         print(f"[e2e] Exported MP3: {dl_mp3.suggested_filename} ({os.path.getsize(mp3_path)} bytes)")
-
-        # 12. Re-separate uploaded loop, SEND TO EDITOR, and Export 4-Stem ZIP
-        page.get_by_test_id("separate-stems-btn").click()
-        page.get_by_test_id("stems-play-toggle").wait_for(state="visible", timeout=25000)
-        page.get_by_test_id("stem-send-drums").click()
-        page.wait_for_timeout(250)
-        print("[e2e] Separate Stems + SEND TO EDITOR passed")
-
-        with page.expect_download(timeout=20000) as dl_zip_info:
-            page.get_by_test_id("export-all-stems-btn").click()
-        dl_zip = dl_zip_info.value
-        zip_path = os.path.join(dl_dir, dl_zip.suggested_filename)
-        dl_zip.save_as(zip_path)
-        with zipfile.ZipFile(zip_path, "r") as zf:
-            names = zf.namelist()
-            assert len(names) == 4, f"Expected 4 stems in zip, got {names}"
-        print(f"[e2e] Exported 4-stem ZIP cleanly: {names}")
 
         assert not console_errors, f"Console errors detected: {console_errors}"
         assert not page_errors, f"Uncaught page errors detected: {page_errors}"

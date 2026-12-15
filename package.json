@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "TE-01 Precision Sound Editor, Multiband DSP & AI Stem Sampler Workstation",
+  "description": "TE-01 Precision Sound Editor, Time-Stretch, Saturator & Multiband Sampler Workstation",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

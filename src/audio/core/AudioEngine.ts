@@ -3,13 +3,10 @@ import type {
   C4BandId,
   C4MeterTelemetry,
   MultibandC4Params,
-  StemTrack,
-  StemType,
 } from '../../types/audio';
 import { audioBufferFromSnapshot, snapshotFromAudioBuffer } from './BufferOps';
 
 const BAND_IDS: C4BandId[] = ['low', 'lmid', 'hmid', 'high'];
-const STEM_IDS: StemType[] = ['drums', 'bass', 'vocals', 'other'];
 
 function clamp(v: number, min: number, max: number): number {
   if (!Number.isFinite(v)) return min;
@@ -252,16 +249,6 @@ interface C4MonitorGraph {
   peakTimeBufferR: Float32Array<ArrayBuffer>;
 }
 
-interface StemNodeChain {
-  source: AudioBufferSourceNode;
-  gain: GainNode;
-  splitter: ChannelSplitterNode;
-  analyserL: AnalyserNode;
-  analyserR: AnalyserNode;
-  bufL: Float32Array<ArrayBuffer>;
-  bufR: Float32Array<ArrayBuffer>;
-}
-
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private snapshot: AudioBufferSnapshot | null = null;
@@ -278,12 +265,6 @@ export class AudioEngine {
 
   private c4Params: MultibandC4Params = createDefaultC4Params();
   private c4Graph: C4MonitorGraph | null = null;
-
-  private stemChains: Partial<Record<StemType, StemNodeChain>> = {};
-  private stemMasterGain: GainNode | null = null;
-  private stemsPlaying = false;
-  private stemsSeq = 0;
-  private lastStemsConfig: Record<StemType, StemTrack> | null = null;
 
   private ensureContext(): AudioContext {
     if (!this.ctx) {
@@ -636,10 +617,6 @@ export class AudioEngine {
       return;
     }
 
-    if (this.stemsPlaying) {
-      this.stopStems();
-    }
-
     const ctx = this.ensureContext();
     const graph = this.ensureMonitorGraph();
 
@@ -854,190 +831,6 @@ export class AudioEngine {
       outputPeakR,
       fftBins,
     };
-  }
-
-  /**
-   * Starts synchronized 4-stem mixer playback with live Solo/Mute/Volume and stereo metering.
-   */
-  playStems(
-    stems: Record<StemType, StemTrack>,
-    startSec: number = 0,
-    loop: boolean = true
-  ): void {
-    if (this.isPlaying) {
-      this.stop();
-    }
-    this.stopStems();
-
-    const ctx = this.ensureContext();
-    if (!this.stemMasterGain) {
-      this.stemMasterGain = ctx.createGain();
-      this.stemMasterGain.channelCount = 2;
-      this.stemMasterGain.channelCountMode = 'explicit';
-      this.stemMasterGain.connect(ctx.destination);
-    }
-
-    this.lastStemsConfig = stems;
-    const anySolo = STEM_IDS.some((id) => stems[id]?.solo);
-    const seq = ++this.stemsSeq;
-    const startAt = ctx.currentTime + 0.01;
-
-    let longestId: StemType | null = null;
-    let maxDur = 0;
-
-    for (const id of STEM_IDS) {
-      const track = stems[id];
-      if (!track?.buffer || track.buffer.length === 0) continue;
-      if (track.buffer.duration > maxDur) {
-        maxDur = track.buffer.duration;
-        longestId = id;
-      }
-    }
-
-    if (!longestId) {
-      this.stemsPlaying = false;
-      return;
-    }
-
-    for (const id of STEM_IDS) {
-      const track = stems[id];
-      if (!track?.buffer || track.buffer.length === 0) continue;
-
-      const source = ctx.createBufferSource();
-      source.buffer = audioBufferFromSnapshot(ctx, track.buffer);
-      source.loop = loop;
-      if (loop) {
-        source.loopStart = 0;
-        source.loopEnd = track.buffer.duration;
-      }
-
-      const gain = ctx.createGain();
-      gain.channelCount = 2;
-      gain.channelCountMode = 'explicit';
-      const active = !track.mute && (!anySolo || track.solo);
-      gain.gain.value = active ? clamp(track.volume, 0, 2) : 0;
-
-      const splitter = ctx.createChannelSplitter(2);
-      const analyserL = ctx.createAnalyser();
-      analyserL.fftSize = 512;
-      const analyserR = ctx.createAnalyser();
-      analyserR.fftSize = 512;
-
-      source.connect(gain);
-      gain.connect(this.stemMasterGain);
-      gain.connect(splitter);
-      splitter.connect(analyserL, 0);
-      splitter.connect(analyserR, 1);
-
-      if (id === longestId && !loop) {
-        source.onended = () => {
-          if (seq === this.stemsSeq) {
-            this.stopStems();
-          }
-        };
-      }
-
-      const offset = clamp(startSec, 0, Math.max(0, track.buffer.duration - 0.001));
-      source.start(startAt, offset);
-
-      this.stemChains[id] = {
-        source,
-        gain,
-        splitter,
-        analyserL,
-        analyserR,
-        bufL: new Float32Array(analyserL.fftSize),
-        bufR: new Float32Array(analyserR.fftSize),
-      };
-    }
-
-    this.stemsPlaying = true;
-  }
-
-  stopStems(): void {
-    this.stemsSeq += 1;
-    this.stemsPlaying = false;
-    for (const id of STEM_IDS) {
-      const chain = this.stemChains[id];
-      if (!chain) continue;
-      chain.source.onended = null;
-      try {
-        chain.source.stop();
-      } catch {
-        // Ignore
-      }
-      try {
-        chain.source.disconnect();
-        chain.gain.disconnect();
-        chain.splitter.disconnect();
-      } catch {
-        // Ignore
-      }
-      delete this.stemChains[id];
-    }
-  }
-
-  updateStemMix(stems: Record<StemType, StemTrack>): void {
-    this.lastStemsConfig = stems;
-    if (!this.ctx) return;
-
-    const now = this.ctx.currentTime;
-    const anySolo = STEM_IDS.some((id) => stems[id]?.solo);
-
-    for (const id of STEM_IDS) {
-      const chain = this.stemChains[id];
-      const track = stems[id];
-      if (!chain || !track) continue;
-
-      const active = !track.mute && (!anySolo || track.solo);
-      const targetGain = active ? clamp(track.volume, 0, 2) : 0;
-      chain.gain.gain.setTargetAtTime(targetGain, now, 0.015);
-    }
-  }
-
-  getStemLevels(): Record<StemType, { levelL: number; levelR: number }> {
-    const empty: Record<StemType, { levelL: number; levelR: number }> = {
-      drums: { levelL: 0, levelR: 0 },
-      bass: { levelL: 0, levelR: 0 },
-      vocals: { levelL: 0, levelR: 0 },
-      other: { levelL: 0, levelR: 0 },
-    };
-
-    if (!this.stemsPlaying || !this.ctx) {
-      return empty;
-    }
-
-    const anySolo = STEM_IDS.some((id) => this.lastStemsConfig?.[id]?.solo);
-
-    for (const id of STEM_IDS) {
-      const chain = this.stemChains[id];
-      const track = this.lastStemsConfig?.[id];
-      if (!chain) continue;
-
-      if (track && (track.mute || (anySolo && !track.solo))) {
-        empty[id] = { levelL: 0, levelR: 0 };
-        continue;
-      }
-
-      chain.analyserL.getFloatTimeDomainData(chain.bufL);
-      chain.analyserR.getFloatTimeDomainData(chain.bufR);
-
-      let peakL = 0;
-      let peakR = 0;
-      for (let i = 0; i < chain.bufL.length; i++) {
-        const aL = Math.abs(chain.bufL[i]);
-        const aR = Math.abs(chain.bufR[i]);
-        if (aL > peakL) peakL = aL;
-        if (aR > peakR) peakR = aR;
-      }
-
-      empty[id] = {
-        levelL: clamp(peakL, 0, 1),
-        levelR: clamp(peakR, 0, 1),
-      };
-    }
-
-    return empty;
   }
 }
 

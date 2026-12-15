@@ -169,18 +169,6 @@ export function IconMultiband({ size = 18, ...props }: TEIconProps) {
   );
 }
 
-export function IconStems({ size = 18, ...props }: TEIconProps) {
-  return (
-    <svg {...baseProps(size, props)}>
-      <path d="M4 12h4" />
-      <path d="M8 12l4-6h8" />
-      <path d="M8 12l4-2h8" />
-      <path d="M8 12l4 2h8" />
-      <path d="M8 12l4 6h8" />
-    </svg>
-  );
-}
-
 export function IconUndo({ size = 18, ...props }: TEIconProps) {
   return (
     <svg {...baseProps(size, props)}>
